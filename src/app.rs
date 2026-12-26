@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::ai::{self, Message, Provider};
 use crate::audio::{self, MicRecorder, VadStatus};
-use crate::bubble::{draw_speech_bubble, TextRenderer};
+use crate::bubble::{draw_speech_bubble, measure_bubble_height, TextRenderer};
 use crate::canvas::Canvas;
 use crate::character::{draw_laila, draw_mic_button, CompanionState, MicVisual, Palette};
 use crate::clock::{self, ClockAction, RealStopwatch};
@@ -2064,10 +2064,51 @@ impl LailaApp {
         }
     }
 
+    fn ensure_surface_height(&mut self, desired_h: u32) {
+        let base_h = (BASE_WIN_H * self.scale).round() as u32;
+        let max_h = (self.work_area.bottom - self.work_area.top - 12).max(base_h as i32) as u32;
+        let new_h = desired_h.clamp(base_h, max_h);
+        if new_h == self.win_h {
+            return;
+        }
+        // Keep the bottom edge (where Laila stands above the taskbar) rock-steady.
+        let bottom_y = self.pos_y + self.win_h as i32;
+        let target_bottom_y = self.target_y + self.win_h as i32;
+        let start_bottom_y = self.start_y + self.win_h as i32;
+        unsafe {
+            SelectObject(self.mem_dc, self.old_dib);
+            DeleteObject(self.dib);
+            if let Ok((dib, old_dib, bits)) = create_dib(self.mem_dc, self.win_w, new_h) {
+                self.dib = dib;
+                self.old_dib = old_dib;
+                self.dib_bits = bits;
+                self.win_h = new_h;
+                self.canvas = Canvas::new(self.win_w, new_h);
+                self.pos_y = (bottom_y - new_h as i32).max(self.work_area.top);
+                self.target_y = (target_bottom_y - new_h as i32).max(self.work_area.top);
+                self.start_y = (start_bottom_y - new_h as i32).max(self.work_area.top);
+            }
+        }
+    }
+
     fn render(&mut self, now: Instant) {
         if self.hidden {
             return;
         }
+        let char_scale = self.scale * self.config.scale_factor;
+        let head_offset = if self.state == CompanionState::Peeking {
+            34.0 * char_scale
+        } else {
+            76.0 * char_scale
+        };
+        let desired_h = if let Some(ref text) = self.bubble_text {
+            let bh = measure_bubble_height(&self.text_renderer, text, self.scale * 1.05);
+            (head_offset + bh + 12.0 * self.scale).ceil() as u32
+        } else {
+            (BASE_WIN_H * self.scale).round() as u32
+        };
+        self.ensure_surface_height(desired_h);
+
         let t = now.duration_since(self.state_started).as_secs_f32();
         self.canvas.clear();
 
@@ -2082,7 +2123,6 @@ impl LailaApp {
         };
         draw_mic_button(&mut self.canvas, mx, my, mr, mic_vis, t, self.mic.live_level);
 
-        let char_scale = self.scale * self.config.scale_factor;
         let char_cx = if self.corner.is_left() {
             52.0 * self.scale
         } else {

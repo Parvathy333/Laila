@@ -167,7 +167,19 @@ impl Drop for TextRenderer {
     }
 }
 
-/// Draws a modern, frosted Windows 11-style floating speech card above or below `(anchor_x, anchor_y)`.
+/// Computes the exact height needed for a speech bubble (including padding and tail)
+/// using the cached glyph mask so callers can expand the layered overlay upward cleanly.
+pub fn measure_bubble_height(tr: &TextRenderer, text: &str, scale: f32) -> f32 {
+    let font_px = (13.8 * scale).round() as i32;
+    let max_text_w = (248.0 * scale).round() as i32;
+    let pad_y = 10.0 * scale;
+    let tail_h = 8.0 * scale;
+    tr.with_mask(text, font_px, max_text_w, false, |mask| {
+        mask.h as f32 + pad_y * 2.0 + tail_h + 6.0 * scale
+    })
+}
+
+/// Draws a modern, frosted Windows 11-style floating speech card strictly above or below `(anchor_x, anchor_y)`.
 pub fn draw_speech_bubble(
     canvas: &mut Canvas,
     tr: &TextRenderer,
@@ -178,7 +190,7 @@ pub fn draw_speech_bubble(
     below: bool,
 ) {
     let font_px = (13.8 * scale).round() as i32;
-    let max_text_w = (238.0 * scale).round() as i32;
+    let max_text_w = (248.0 * scale).round() as i32;
 
     tr.with_mask(text, font_px, max_text_w, false, |mask| {
         let pad_x = 14.0 * scale;
@@ -190,10 +202,19 @@ pub fn draw_speech_bubble(
         let bh = mask.h as f32 + pad_y * 2.0;
 
         let bx = (anchor_x - bw * 0.5).clamp(4.0 * scale, (canvas.w as f32 - bw - 4.0 * scale).max(4.0 * scale));
+        // When above Laila, anchor strictly above `anchor_y - tail_h` so the bubble
+        // never drops down over her face or into the taskbar.
         let by = if below {
             (anchor_y + tail_h).clamp(4.0 * scale, (canvas.h as f32 - bh - 4.0 * scale).max(4.0 * scale))
         } else {
-            (anchor_y - bh - tail_h).max(4.0 * scale)
+            let max_bottom = anchor_y - tail_h;
+            (max_bottom - bh).max(4.0 * scale).min((max_bottom - bh).max(4.0 * scale))
+        };
+        let draw_bh = if below {
+            bh
+        } else {
+            let max_allowed = (anchor_y - tail_h - by).max(24.0 * scale);
+            bh.min(max_allowed)
         };
 
         // Two-pass ambient + contact drop shadow for crisp modern floating depth.
@@ -201,7 +222,7 @@ pub fn draw_speech_bubble(
             bx + 1.5 * scale,
             by + 4.5 * scale,
             bw,
-            bh,
+            draw_bh,
             radius + 1.0 * scale,
             Color::rgba(22, 36, 62, 22),
         );
@@ -209,7 +230,7 @@ pub fn draw_speech_bubble(
             bx + 0.5 * scale,
             by + 2.0 * scale,
             bw,
-            bh,
+            draw_bh,
             radius,
             Color::rgba(22, 36, 62, 34),
         );
@@ -217,17 +238,17 @@ pub fn draw_speech_bubble(
         // Frosted porcelain-white card with delicate ice-blue border.
         let fill = Color::rgba(255, 255, 255, 248);
         let border = Color::rgba(104, 174, 236, 198);
-        canvas.fill_rounded_rect(bx, by, bw, bh, radius, fill);
+        canvas.fill_rounded_rect(bx, by, bw, draw_bh, radius, fill);
         // Subtle inner top glossy highlight sheen
         canvas.fill_rounded_rect(
             bx + 4.0 * scale,
             by + 1.5 * scale,
             (bw - 8.0 * scale).max(4.0),
-            (bh * 0.28).max(3.0 * scale),
+            (draw_bh * 0.28).max(3.0 * scale),
             radius * 0.7,
             Color::rgba(232, 244, 255, 90),
         );
-        canvas.stroke_rounded_rect(bx, by, bw, bh, radius, 1.3 * scale, border);
+        canvas.stroke_rounded_rect(bx, by, bw, draw_bh, radius, 1.3 * scale, border);
 
         // Speech tail pointing toward Laila
         let tx = anchor_x.clamp(bx + radius + 6.0 * scale, bx + bw - radius - 6.0 * scale);
@@ -246,7 +267,7 @@ pub fn draw_speech_bubble(
                 fill,
             );
         } else {
-            let ty = by + bh - 1.0 * scale;
+            let ty = by + draw_bh - 1.0 * scale;
             canvas.fill_triangle(
                 tx - 6.2 * scale, ty,
                 tx + 6.2 * scale, ty,
@@ -261,14 +282,16 @@ pub fn draw_speech_bubble(
             );
         }
 
-        // Crisp dark slate ink text
+        // Crisp dark slate ink text (clipped vertically to never bleed past the card bottom)
         let ink = Color::rgb(32, 42, 64);
+        let max_text_rows = ((draw_bh - pad_y * 2.0).max(1.0).floor() as u32).min(mask.h);
+        let alpha_slice = &mask.alpha[..(max_text_rows * mask.w) as usize];
         canvas.blit_alpha_mask(
             (bx + pad_x).round() as i32,
             (by + pad_y).round() as i32,
             mask.w,
-            mask.h,
-            &mask.alpha,
+            max_text_rows,
+            alpha_slice,
             ink,
         );
     });
