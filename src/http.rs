@@ -95,6 +95,19 @@ pub fn post_json_bytes(
     post_raw_bytes(host, path, &headers, json_body.as_bytes())
 }
 
+pub fn post_json_custom(
+    host: &str,
+    path: &str,
+    extra_headers: &str,
+    json_body: &str,
+) -> Result<HttpResponse, String> {
+    let (status, bytes) = post_raw_bytes(host, path, extra_headers, json_body.as_bytes())?;
+    Ok(HttpResponse {
+        status,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    })
+}
+
 pub fn post_azure_ssml_bytes(
     host: &str,
     path: &str,

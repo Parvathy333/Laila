@@ -10,6 +10,8 @@ pub const HOTKEY_MIC_ID: i32 = 2;
 pub enum InputMode {
     Chat,
     ApiKey,
+    BackupApiKey,
+    GeminiKey,
     AzureKey,
 }
 
@@ -22,6 +24,8 @@ thread_local! {
 pub enum InputEvent {
     SubmitChat(String),
     SubmitApiKey(String),
+    SubmitBackupApiKey(String),
+    SubmitGeminiKey(String),
     SubmitAzureKey(String),
     Dismiss,
 }
@@ -44,6 +48,8 @@ unsafe extern "system" fn edit_subclass_proc(
             let ev = match mode {
                 InputMode::Chat => InputEvent::SubmitChat(text),
                 InputMode::ApiKey => InputEvent::SubmitApiKey(text),
+                InputMode::BackupApiKey => InputEvent::SubmitBackupApiKey(text),
+                InputMode::GeminiKey => InputEvent::SubmitGeminiKey(text),
                 InputMode::AzureKey => InputEvent::SubmitAzureKey(text),
             };
             INPUT_EVENTS.with(|q| q.borrow_mut().push(ev));
@@ -236,6 +242,16 @@ impl FloatingInput {
                 InputMode::ApiKey => {
                     SendMessageW(self.edit, EM_SETPASSWORDCHAR, '•' as WPARAM, 0);
                     let cue = wide_null("Paste Groq API key… (Enter saves encrypted)");
+                    SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
+                }
+                InputMode::BackupApiKey => {
+                    SendMessageW(self.edit, EM_SETPASSWORDCHAR, '•' as WPARAM, 0);
+                    let cue = wide_null("Paste BACKUP Groq key… (Enter saves encrypted)");
+                    SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
+                }
+                InputMode::GeminiKey => {
+                    SendMessageW(self.edit, EM_SETPASSWORDCHAR, '•' as WPARAM, 0);
+                    let cue = wide_null("Paste Gemini Free-tier key… (Enter saves encrypted)");
                     SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
                 }
                 InputMode::AzureKey => {

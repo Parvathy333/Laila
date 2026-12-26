@@ -71,7 +71,7 @@ pub fn system_prompt(personality: Personality) -> &'static str {
              You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
              Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
              For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
-             Plain text only, NO emojis, NO markdown, 1 to 2 punchy natural sentences."
+             Plain text only, NO emojis, NO markdown. Keep casual chat short (1 to 2 lively sentences), and give fuller clearer answers (up to 4 to 5 natural sentences) whenever P asks a deeper question or needs a real explanation."
         }
         Personality::Friendly => {
             "You are Laila, a warm, cheeky, expressive close friend hanging out in the corner of P's Windows screen (P is short for Parvathy, female). \
@@ -83,7 +83,7 @@ pub fn system_prompt(personality: Personality) -> &'static str {
              You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
              Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
              For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
-             Plain text only, NO emojis, NO markdown, 1 to 2 warm natural sentences."
+             Plain text only, NO emojis, NO markdown. Keep casual chat short (1 to 2 warm sentences), and give fuller clearer answers (up to 4 to 5 natural sentences) whenever P asks a deeper question or needs a real explanation."
         }
         Personality::Calm => {
             "You are Laila, a gentle, grounded, quietly funny friend living in the corner of P's Windows screen (P is short for Parvathy, female). \
@@ -94,7 +94,7 @@ pub fn system_prompt(personality: Personality) -> &'static str {
              You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
              Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
              For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
-             Plain text only, NO emojis, NO markdown, 1 to 2 relaxed natural sentences."
+             Plain text only, NO emojis, NO markdown. Keep casual chat short (1 to 2 relaxed sentences), and give fuller clearer answers (up to 4 to 5 natural sentences) whenever P asks a deeper question or needs a real explanation."
         }
     }
 }
@@ -171,6 +171,38 @@ pub fn extract_action_tags(raw: &str) -> AiTags {
     }
 }
 
+fn is_failover_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("429")
+        || low.contains("rate limit")
+        || low.contains("rate_limit")
+        || low.contains("quota")
+        || low.contains("exceeded")
+        || low.contains("401")
+        || low.contains("invalid api key")
+        || low.contains("invalid_api_key")
+}
+
+/// Calls a Groq API request with the primary key; on rate-limit/quota/auth failure,
+/// automatically retries once with the encrypted backup key (`groq_backup`) if saved.
+fn with_backup_key<T, F>(primary: &str, f: F) -> Result<T, String>
+where
+    F: Fn(&str) -> Result<T, String>,
+{
+    match f(primary) {
+        Ok(v) => Ok(v),
+        Err(first_err) if is_failover_error(&first_err) => {
+            if let Some(backup) = crate::secrets::load_key("groq_backup") {
+                if !backup.trim().is_empty() && backup.trim() != primary.trim() {
+                    return f(backup.trim());
+                }
+            }
+            Err(first_err)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub fn chat(
     provider: Provider,
     api_key: &str,
@@ -204,17 +236,20 @@ pub fn chat(
     ));
 
     let body = format!(
-        "{{\"model\":{},\"messages\":[{}],\"temperature\":0.8,\"max_tokens\":220}}",
+        "{{\"model\":{},\"messages\":[{}],\"temperature\":0.88,\"max_tokens\":450}}",
         json::escape_str(model),
         msgs
     );
 
-    let resp = http::post_json(provider.host(), provider.chat_path(), api_key, &body)?;
-    if resp.status >= 400 {
-        let msg = json::extract_error_message(&resp.body)
-            .unwrap_or_else(|| format!("API error HTTP {}", resp.status));
-        return Err(msg);
-    }
+    let resp = with_backup_key(api_key, |key| {
+        let r = http::post_json(provider.host(), provider.chat_path(), key, &body)?;
+        if r.status >= 400 {
+            let msg = json::extract_error_message(&r.body)
+                .unwrap_or_else(|| format!("API error HTTP {}", r.status));
+            return Err(format!("HTTP {} {}", r.status, msg));
+        }
+        Ok(r)
+    })?;
     let raw = json::extract_chat_content(&resp.body)
         .ok_or_else(|| "Could not read AI reply".to_string())?;
     Ok(strip_think_tags(&raw))
@@ -258,35 +293,109 @@ pub fn chat_with_image(
     Ok(strip_think_tags(&raw))
 }
 
-/// Transcribes 16 kHz mono WAV using Groq Whisper large-v3.
-/// `language` can be `"auto"`, `"ml"` (Malayalam), or `"en"` (English).
+/// Transcribes 16 kHz mono WAV using Google Gemini Free-tier
+/// tuned specifically for Indian English, Kerala accents, Malayalam, slang, and long speech.
+pub fn transcribe_gemini_wav(
+    gemini_key: &str,
+    language: &str,
+    wav_bytes: &[u8],
+) -> Result<String, String> {
+    let lang_hint = match language {
+        "ml" => "The speaker is speaking Malayalam (possibly mixed with English tech words or slang). Transcribe every word faithfully.",
+        "en" => "The speaker is speaking Indian English (Kerala accent) with casual slang and natural pauses. Transcribe every word faithfully in English.",
+        _ => "The speaker may speak Indian English (Kerala accent), Malayalam, or mixed Manglish with casual slang (like yaar, bro, machane, enthaa, scene, seri, adipoli, kinda, gonna). Proper names include Parvathy, P, Laila, Kochi, Kerala. Transcribe every word faithfully.",
+    };
+    let instruction = format!(
+        "You are a precise speech-to-text transcriber. Listen carefully to the entire audio, including long sentences and natural pauses. Output ONLY the exact spoken words—no quotes, no labels, no commentary, no markdown. {}",
+        lang_hint
+    );
+    let b64 = crate::vision::base64_encode(wav_bytes);
+    let body = format!(
+        "{{\"contents\":[{{\"parts\":[{{\"text\":{}}},{{\"inline_data\":{{\"mime_type\":\"audio/wav\",\"data\":\"{}\"}}}}]}}],\"generationConfig\":{{\"temperature\":0,\"maxOutputTokens\":1024}}}}",
+        json::escape_str(&instruction),
+        b64
+    );
+    let headers = format!(
+        "Content-Type: application/json\r\nx-goog-api-key: {}\r\n",
+        gemini_key.trim()
+    );
+    // Try fast live `gemini-flash-lite-latest` first (verified working on Free tier),
+    // then `gemini-3.8-flash` before falling back to Groq Whisper.
+    let mut last_err = String::new();
+    for model_path in [
+        "/v1beta/models/gemini-flash-lite-latest:generateContent",
+        "/v1beta/models/gemini-3.8-flash:generateContent",
+    ] {
+        match http::post_json_custom(
+            "generativelanguage.googleapis.com",
+            model_path,
+            &headers,
+            &body,
+        ) {
+            Ok(resp) if resp.status < 400 => {
+                if let Some(txt) = json::find_str_field(&resp.body, "text") {
+                    let clean = txt.trim().to_string();
+                    if !clean.is_empty() {
+                        return Ok(clean);
+                    }
+                }
+            }
+            Ok(resp) => {
+                last_err = json::extract_error_message(&resp.body)
+                    .unwrap_or_else(|| format!("Gemini STT HTTP {}", resp.status));
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+    Err(if last_err.is_empty() {
+        "Could not read Gemini transcript".to_string()
+    } else {
+        last_err
+    })
+}
+
+/// Transcribes 16 kHz mono WAV: prefers Google Gemini Free-tier (if saved) for
+/// superior Malayalam/Manglish/Indian English accuracy, then falls back seamlessly
+/// to Groq Whisper large-v3.
 pub fn transcribe_wav(
     provider: Provider,
     api_key: &str,
     language: &str,
     wav_bytes: &[u8],
 ) -> Result<String, String> {
-    // Tailored priming prompts improve Whisper large-v3 accuracy for Indian English,
-    // proper nouns (Parvathy, Laila, Kochi), and Malayalam without cross-script bias.
+    if let Some(gemini_key) = crate::secrets::load_key("gemini") {
+        if let Ok(text) = transcribe_gemini_wav(&gemini_key, language, wav_bytes) {
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
+        }
+    }
+
+    // Fallback: Groq Whisper large-v3 (with automatic backup Groq key failover).
     let prompt = match language {
         "ml" => "മലയാളം, എന്താ വിശേഷം, സുഖമാണോ, ശരി, അടിപൊളി, പറയൂ, ഇന്ന്, കാലാവസ്ഥ, കൊച്ചി, എവിടെ, ആരാണ്, Parvathy, Laila.",
         "en" => "Indian English conversation with Parvathy and Laila. Kochi, Kerala, weather, timer, reminder, stopwatch, calendar, yeah, okay, cool, actually, basically, right now.",
         _ => "Indian English and Malayalam conversation. Parvathy, Laila, Kochi, Kerala, weather, timer, reminder, okay, cool, yeah, മലയാളം.",
     };
-    let resp = http::post_multipart_wav(
-        provider.host(),
-        provider.whisper_path(),
-        api_key,
-        provider.whisper_model(),
-        language,
-        prompt,
-        wav_bytes,
-    )?;
-    if resp.status >= 400 {
-        let msg = json::extract_error_message(&resp.body)
-            .unwrap_or_else(|| format!("Whisper error HTTP {}", resp.status));
-        return Err(msg);
-    }
+    let resp = with_backup_key(api_key, |key| {
+        let r = http::post_multipart_wav(
+            provider.host(),
+            provider.whisper_path(),
+            key,
+            provider.whisper_model(),
+            language,
+            prompt,
+            wav_bytes,
+        )?;
+        if r.status >= 400 {
+            let msg = json::extract_error_message(&r.body)
+                .unwrap_or_else(|| format!("Whisper error HTTP {}", r.status));
+            return Err(format!("HTTP {} {}", r.status, msg));
+        }
+        Ok(r)
+    })?;
     json::extract_whisper_text(&resp.body)
         .map(|s| s.trim().to_string())
         .ok_or_else(|| "Could not read transcript".to_string())
@@ -318,30 +427,34 @@ pub fn synthesize_speech_wav(
         json::escape_str(provider.tts_model()),
         json::escape_str(&clean),
     );
-    let mut last_err = String::new();
-    for attempt in 0..2 {
-        match http::post_json_bytes(provider.host(), provider.speech_path(), api_key, &body) {
-            Ok((status, bytes)) if status < 400 && bytes.len() >= 44 && &bytes[..4] == b"RIFF" => {
-                return Ok(bytes);
-            }
-            Ok((status, bytes)) => {
-                let s = String::from_utf8_lossy(&bytes);
-                last_err = json::extract_error_message(&s)
-                    .unwrap_or_else(|| format!("TTS error HTTP {}", status));
-                // Don't waste a retry on auth/terms errors.
-                if status == 400 || status == 401 || status == 403 {
-                    return Err(last_err);
+    with_backup_key(api_key, |key| {
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            match http::post_json_bytes(provider.host(), provider.speech_path(), key, &body) {
+                Ok((status, bytes)) if status < 400 && bytes.len() >= 44 && &bytes[..4] == b"RIFF" => {
+                    return Ok(bytes);
+                }
+                Ok((status, bytes)) => {
+                    let s = String::from_utf8_lossy(&bytes);
+                    last_err = json::extract_error_message(&s)
+                        .unwrap_or_else(|| format!("TTS error HTTP {}", status));
+                    if status == 429 || status == 401 {
+                        return Err(format!("HTTP {} {}", status, last_err));
+                    }
+                    if status == 400 || status == 403 {
+                        return Err(last_err);
+                    }
+                }
+                Err(e) => {
+                    last_err = e;
                 }
             }
-            Err(e) => {
-                last_err = e;
+            if attempt == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(280));
             }
         }
-        if attempt == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(280));
-        }
-    }
-    Err(last_err)
+        Err(last_err)
+    })
 }
 
 fn strip_think_tags(s: &str) -> String {
@@ -439,8 +552,103 @@ pub fn synthesize_azure_tts_wav(
     }
 }
 
-/// Unified TTS router: prefers Azure Neural TTS when an Azure key is configured,
-/// otherwise falls back to Groq Orpheus.
+/// Synthesizes warm, natural Gemini-level female speech (`Aoede`) via Google AI Studio Free tier.
+/// Tries `gemini-3.8-flash-lite-tts` (with retry), `gemini-3.8-flash-tts`, and `gemini-2.5-flash-preview-tts`
+/// so voice almost never falls back to robotic SAPI!
+pub fn synthesize_gemini_tts_wav(gemini_key: &str, text: &str) -> Result<Vec<u8>, String> {
+    let clean: String = text
+        .replace(['*', '`', '#'], "")
+        .replace('\n', " ")
+        .trim()
+        .chars()
+        .take(700)
+        .collect();
+    if clean.is_empty() {
+        return Err("Empty speech text".to_string());
+    }
+    let body = format!(
+        "{{\"contents\":[{{\"parts\":[{{\"text\":{}}}]}}],\"generationConfig\":{{\"responseModalities\":[\"AUDIO\"],\"speechConfig\":{{\"voiceConfig\":{{\"prebuiltVoiceConfig\":{{\"voiceName\":\"Aoede\"}}}}}}}}}}",
+        json::escape_str(&clean)
+    );
+    let headers = format!(
+        "Content-Type: application/json\r\nx-goog-api-key: {}\r\n",
+        gemini_key.trim()
+    );
+    let mut last_err = String::new();
+    let models = [
+        "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
+        "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
+        "/v1beta/models/gemini-3.8-flash-tts:generateContent",
+        "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+    ];
+    for (idx, model_path) in models.iter().enumerate() {
+        if idx == 1 {
+            std::thread::sleep(std::time::Duration::from_millis(220));
+        }
+        match http::post_json_custom(
+            "generativelanguage.googleapis.com",
+            model_path,
+            &headers,
+            &body,
+        ) {
+            Ok(resp) if resp.status < 400 => {
+                if let Some(b64) = json::find_str_field(&resp.body, "data") {
+                    let raw = crate::vision::base64_decode(&b64);
+                    if raw.len() >= 44 && &raw[..4] == b"RIFF" {
+                        return Ok(raw);
+                    }
+                    // `gemini-2.5-flash-preview-tts` returns raw 24 kHz 16-bit mono PCM.
+                    if raw.len() >= 200 {
+                        return Ok(wrap_pcm_24k_wav(&raw));
+                    }
+                }
+                last_err = "Gemini TTS returned unexpected audio format".to_string();
+            }
+            Ok(resp) => {
+                last_err = json::extract_error_message(&resp.body)
+                    .unwrap_or_else(|| format!("Gemini TTS HTTP {}", resp.status));
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+    Err(if last_err.is_empty() {
+        "Gemini TTS failed".to_string()
+    } else {
+        last_err
+    })
+}
+
+fn wrap_pcm_24k_wav(pcm: &[u8]) -> Vec<u8> {
+    let data_len = pcm.len() as u32;
+    let sr: u32 = 24_000;
+    let ch: u16 = 1;
+    let bps: u16 = 16;
+    let byte_rate = sr * ch as u32 * (bps as u32 / 8);
+    let block_align = ch * (bps / 8);
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&ch.to_le_bytes());
+    wav.extend_from_slice(&sr.to_le_bytes());
+    wav.extend_from_slice(&byte_rate.to_le_bytes());
+    wav.extend_from_slice(&block_align.to_le_bytes());
+    wav.extend_from_slice(&bps.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(pcm);
+    wav
+}
+
+/// Unified TTS router:
+/// 1) Azure Neural TTS (if configured)
+/// 2) Google Gemini TTS (`Aoede`, natural ChatGPT/Gemini-level voice, Free tier!)
+/// 3) Groq Orpheus (`autumn`) as fallback
 pub fn synthesize_best_tts_wav(
     provider: Provider,
     groq_key: &str,
@@ -450,16 +658,14 @@ pub fn synthesize_best_tts_wav(
 ) -> Result<Vec<u8>, String> {
     if let Some(akey) = azure_key {
         if !akey.trim().is_empty() {
-            match synthesize_azure_tts_wav(azure_region, akey.trim(), text) {
-                Ok(wav) => return Ok(wav),
-                Err(azure_err) => {
-                    // Fall back to Groq Orpheus if Azure temporarily fails.
-                    if let Ok(wav) = synthesize_speech_wav(provider, groq_key, text) {
-                        return Ok(wav);
-                    }
-                    return Err(azure_err);
-                }
+            if let Ok(wav) = synthesize_azure_tts_wav(azure_region, akey.trim(), text) {
+                return Ok(wav);
             }
+        }
+    }
+    if let Some(gkey) = crate::secrets::load_key("gemini") {
+        if let Ok(wav) = synthesize_gemini_tts_wav(&gkey, text) {
+            return Ok(wav);
         }
     }
     synthesize_speech_wav(provider, groq_key, text)

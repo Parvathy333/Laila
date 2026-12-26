@@ -17,14 +17,14 @@ const TIME_BYTES: u32 = 0x0004;
 const SAMPLE_RATE: u32 = 16_000;
 const CHANNELS: u16 = 1;
 const BITS_PER_SAMPLE: u16 = 16;
-const MAX_RECORD_SECS: u32 = 25;
+const MAX_RECORD_SECS: u32 = 45;
 
-// Calibration & silence-detection timings (tuned for Bluetooth & laptop mics)
+// Calibration & silence-detection timings (relaxed for natural speech on Bluetooth & laptop mics)
 const WARMUP_DURATION: Duration = Duration::from_millis(120);
 const CALIBRATION_DURATION: Duration = Duration::from_millis(320);
-const SILENCE_STOP_DURATION: Duration = Duration::from_millis(1350);
-const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_UTTERANCE_DURATION: Duration = Duration::from_secs(20);
+const SILENCE_STOP_DURATION: Duration = Duration::from_millis(1800);
+const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_UTTERANCE_DURATION: Duration = Duration::from_secs(40);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum VadStatus {

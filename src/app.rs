@@ -27,12 +27,6 @@ const TRAY_ID: UINT = 1;
 
 const MENU_TALK: usize = 1000;
 const MENU_MIC_TOGGLE: usize = 1009;
-const MENU_SAY_HELLO: usize = 1001;
-const MENU_WALK_IN: usize = 1002;
-const MENU_STATE_IDLE: usize = 1003;
-const MENU_STATE_REACT: usize = 1004;
-const MENU_STATE_THINK: usize = 1005;
-const MENU_STATE_SLEEP: usize = 1006;
 const MENU_TOGGLE_HIDE: usize = 1007;
 const MENU_EXIT: usize = 1008;
 const MENU_VOICE_TOGGLE: usize = 1010;
@@ -45,6 +39,10 @@ const MENU_CLEAR_KEY: usize = 1041;
 const MENU_CLEAR_HISTORY: usize = 1042;
 const MENU_SET_AZURE_KEY: usize = 1043;
 const MENU_CLEAR_AZURE_KEY: usize = 1044;
+const MENU_SET_BACKUP_KEY: usize = 1045;
+const MENU_CLEAR_BACKUP_KEY: usize = 1046;
+const MENU_SET_GEMINI_KEY: usize = 1047;
+const MENU_CLEAR_GEMINI_KEY: usize = 1048;
 const MENU_MIC_AUTO: usize = 1099;
 const MENU_MIC_DEV_BASE: usize = 1100;
 const MENU_LANG_AUTO: usize = 1050;
@@ -56,10 +54,6 @@ const MENU_HYDRATION_TOGGLE: usize = 1062;
 const MENU_BREAK_TOGGLE: usize = 1063;
 const MENU_OPEN_DATA_DIR: usize = 1064;
 const MENU_AUTO_LIFE: usize = 1065;
-const MENU_STATE_STRETCH: usize = 1070;
-const MENU_STATE_EXERCISE: usize = 1071;
-const MENU_STATE_SING: usize = 1072;
-const MENU_STATE_PEEK: usize = 1073;
 const MENU_DEV_PICK_DIR: usize = 1080;
 const MENU_DEV_PERM_READ: usize = 1081;
 const MENU_DEV_PERM_CMD: usize = 1082;
@@ -80,7 +74,9 @@ const BASE_WIN_H: f32 = 240.0;
 #[derive(Clone, Copy)]
 enum PendingEvent {
     LeftClick { x: i32, y: i32 },
+    LeftUp,
     DoubleClick { x: i32, y: i32 },
+    MouseMove { x: i32, y: i32 },
     RightClick,
     TrayRightClick,
     HotkeyTalk,
@@ -146,6 +142,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             push_event(PendingEvent::LeftClick { x, y });
+            0
+        }
+        WM_LBUTTONUP => {
+            push_event(PendingEvent::LeftUp);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            push_event(PendingEvent::MouseMove { x, y });
             0
         }
         WM_LBUTTONDBLCLK => {
@@ -253,6 +259,11 @@ pub struct LailaApp {
     facing: f32, // -1.0 = facing left, +1.0 = facing right
     eye_look: (f32, f32), // smoothed cursor-tracking eye offset (-1..1)
     rng_state: u64,
+    dragging: bool,
+    drag_moved: bool,
+    drag_start_cursor: (i32, i32),
+    drag_start_pos: (i32, i32),
+    drag_click_local: (i32, i32),
 
     dirty: bool,
     topmost_assert_at: Instant,
@@ -395,13 +406,18 @@ impl LailaApp {
                 corner: Corner::BottomRight,
                 target_y: pos_y,
                 start_y: pos_y,
-                next_auto_action: now + Duration::from_secs(20),
+                next_auto_action: now + Duration::from_secs(10),
                 next_spontaneous_chat: now + Duration::from_secs(600),
                 peeked_this_idle: false,
                 walk_duration_secs: 1.2,
                 facing: -1.0, // walking in from the right edge toward bottom-right
                 eye_look: (0.0, 0.0),
                 rng_state: (memory::now_unix() ^ 0x9E37_79B9_7F4A_7C15).max(1),
+                dragging: false,
+                drag_moved: false,
+                drag_start_cursor: (0, 0),
+                drag_start_pos: (0, 0),
+                drag_click_local: (0, 0),
                 dirty: true,
                 topmost_assert_at: now,
                 tts_error_warned: false,
@@ -425,14 +441,14 @@ impl LailaApp {
     }
 
     fn mic_circle(&self) -> (f32, f32, f32) {
-        // Compact circular mic button always tucked neatly beside Laila on the inner side.
-        let r = 11.5 * self.scale;
+        // Sleek, subtle mini mic dot tucked closely beside Laila on the inner side.
+        let r = 8.8 * self.scale;
         let cx = if self.corner.is_left() {
-            102.0 * self.scale
+            92.0 * self.scale
         } else {
-            self.win_w as f32 - 102.0 * self.scale
+            self.win_w as f32 - 92.0 * self.scale
         };
-        let cy = self.win_h as f32 - 22.0 * self.scale;
+        let cy = self.win_h as f32 - 18.0 * self.scale;
         (cx, cy, r)
     }
 
@@ -440,7 +456,7 @@ impl LailaApp {
         let (cx, cy, r) = self.mic_circle();
         let dx = x as f32 - cx;
         let dy = y as f32 - cy;
-        (dx * dx + dy * dy) <= (r + 7.0 * self.scale).powi(2)
+        (dx * dx + dy * dy) <= (r + 8.0 * self.scale).powi(2)
     }
 
     fn recreate_surface_for_dpi(&mut self, dpi: u32) {
@@ -788,6 +804,28 @@ impl LailaApp {
         }
         let lower = trimmed.to_ascii_lowercase();
 
+        // Instant playful voice/text action commands (zero AI cost!).
+        if lower.contains("dance") {
+            let now = Instant::now();
+            self.state = CompanionState::Dancing;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(5000));
+            self.bubble_text = Some("Dance time!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3500));
+            self.dirty = true;
+            return;
+        }
+        if lower == "fly" || lower.contains("can you fly") || lower.contains("laila fly") || lower.contains("fly around") {
+            let now = Instant::now();
+            self.state = CompanionState::Flying;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(5000));
+            self.bubble_text = Some("Wheee, flying!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3500));
+            self.dirty = true;
+            return;
+        }
+
         // Fast instant offline commands (zero API call needed!)
         let is_local_cmd = matches!(
             lower.as_str(),
@@ -1100,19 +1138,9 @@ impl LailaApp {
         }
     }
 
-    fn say_with_audio(&mut self, text: &str, secs: f32, wav: Option<Vec<u8>>, tts_err: Option<String>) {
+    fn say_with_audio(&mut self, text: &str, secs: f32, wav: Option<Vec<u8>>, _tts_err: Option<String>) {
         let now = Instant::now();
-        let display = if let Some(ref err) = tts_err {
-            if !self.tts_error_warned && self.config.voice_enabled {
-                self.tts_error_warned = true;
-                format!("{} (Orpheus TTS off: {})", text, truncate_chars(err, 60))
-            } else {
-                text.to_string()
-            }
-        } else {
-            text.to_string()
-        };
-        self.bubble_text = Some(display);
+        self.bubble_text = Some(text.to_string());
         self.bubble_until = Some(now + Duration::from_secs_f32(secs));
         self.state = CompanionState::Talking;
         self.state_started = now;
@@ -1151,13 +1179,13 @@ impl LailaApp {
     }
 
     fn trigger_autonomous_action(&mut self, now: Instant) {
-        let roll = self.rand_u32() % 10;
-        let next_wait = 22 + (self.rand_u32() % 24) as u64;
+        let roll = self.rand_u32() % 12;
+        let next_wait = 10 + (self.rand_u32() % 12) as u64; // lively 10..21 s cadence
         self.next_auto_action = now + Duration::from_secs(next_wait);
 
         match roll {
-            0..=2 => {
-                // Stay strictly on the bottom edge — only patrol between BottomLeft and BottomRight!
+            0..=1 => {
+                // Smooth bottom-corner patrol (BottomLeft <-> BottomRight).
                 let dest_corner = if self.corner == Corner::BottomRight {
                     Corner::BottomLeft
                 } else {
@@ -1177,19 +1205,41 @@ impl LailaApp {
                 self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
                 self.dirty = true;
             }
-            3..=4 => {
+            2..=3 => {
+                // Playful autonomous taskbar peek (2x weight so you actually see it!).
+                let line = persona::peek_line(self.rand_u32());
+                self.bubble_text = Some(line.to_string());
+                self.bubble_until = Some(now + Duration::from_millis(4000));
+                self.state = CompanionState::Peeking;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(4200));
+                self.dirty = true;
+            }
+            4..=5 => {
+                self.state = CompanionState::Dancing;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(4200));
+                self.dirty = true;
+            }
+            6..=7 => {
+                self.state = CompanionState::Flying;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(4000));
+                self.dirty = true;
+            }
+            8 => {
                 self.state = CompanionState::Stretching;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(3800));
                 self.dirty = true;
             }
-            5..=6 => {
+            9 => {
                 self.state = CompanionState::Exercising;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(3600));
                 self.dirty = true;
             }
-            7..=8 => {
+            10 => {
                 self.state = CompanionState::Singing;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(4200));
@@ -1198,7 +1248,7 @@ impl LailaApp {
             _ => {
                 self.state = CompanionState::Sleeping;
                 self.state_started = now;
-                self.state_until = Some(now + Duration::from_millis(6500));
+                self.state_until = Some(now + Duration::from_millis(5500));
                 self.dirty = true;
             }
         }
@@ -1290,7 +1340,7 @@ impl LailaApp {
                             self.say_with_audio(&text, dur, wav, tts_err);
                         }
                         Err(e) => {
-                            self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
+                            self.say(&friendly_error_message(&e), 5.5);
                         }
                     }
                 }
@@ -1323,7 +1373,7 @@ impl LailaApp {
                                     self.say_with_audio(&ai_text, dur, wav, tts_err);
                                 }
                                 Some(Err(e)) => {
-                                    self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
+                                    self.say(&friendly_error_message(&e), 5.5);
                                 }
                                 None => {
                                     self.say("Didn't catch that — try again.", 4.0);
@@ -1331,7 +1381,7 @@ impl LailaApp {
                             }
                         }
                         (Err(e), _) => {
-                            self.say(&format!("Mic/Whisper error: {}", truncate_chars(&e, 100)), 6.5);
+                            self.say(&friendly_error_message(&e), 5.5);
                         }
                     }
                 }
@@ -1351,176 +1401,184 @@ impl LailaApp {
                 AppendMenuW(m, flags, id, w.as_ptr());
             };
 
-            append(menu, MENU_MIC_TOGGLE, "Talk by Voice (Ctrl+Alt+Space)", self.mic.is_recording());
-            append(menu, MENU_TALK, "Type to Laila (Ctrl+Alt+L)", false);
-            append(menu, MENU_LOOK_SCREEN, "Look at My Screen Once…", false);
-            append(menu, MENU_SAY_HELLO, "Say Hello", false);
-            append(menu, MENU_WALK_IN, "Walk In Again", false);
+            append(menu, MENU_MIC_TOGGLE, "Talk to Laila (Ctrl+Alt+Space)", self.mic.is_recording());
+            append(menu, MENU_TALK, "Type Message (Ctrl+Alt+L)", false);
+            append(menu, MENU_LOOK_SCREEN, "Look at Screen…", false);
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
 
-            // Personality submenu
-            let pers_menu = CreatePopupMenu();
-            if !pers_menu.is_null() {
-                append(
-                    pers_menu,
-                    MENU_PERS_DIRECT,
-                    Personality::Direct.label(),
-                    self.config.personality == Personality::Direct,
-                );
-                append(
-                    pers_menu,
-                    MENU_PERS_FRIENDLY,
-                    Personality::Friendly.label(),
-                    self.config.personality == Personality::Friendly,
-                );
-                append(
-                    pers_menu,
-                    MENU_PERS_CALM,
-                    Personality::Calm.label(),
-                    self.config.personality == Personality::Calm,
-                );
-                let w_sub = wide_null("Personality");
-                AppendMenuW(menu, MF_POPUP, pers_menu as usize, w_sub.as_ptr());
-            }
-
-            let voice_label = if secrets::has_key("azure_speech") {
-                "Voice Output (Azure Neural)"
-            } else {
-                "Voice Output (Orpheus Natural)"
-            };
-            append(menu, MENU_VOICE_TOGGLE, voice_label, self.config.voice_enabled);
-
-            // Microphone selector submenu
+            // Voice && Audio submenu
             let mic_devs = audio::list_devices();
-            let mic_menu = CreatePopupMenu();
-            if !mic_menu.is_null() {
-                let is_auto = self.config.mic_device.eq_ignore_ascii_case("auto");
-                append(mic_menu, MENU_MIC_AUTO, "Auto (prefer Bluetooth/Headset)", is_auto);
-                for (i, (_, name)) in mic_devs.iter().enumerate() {
-                    let active = !is_auto
-                        && name.to_ascii_lowercase().contains(&self.config.mic_device.to_ascii_lowercase());
-                    append(mic_menu, MENU_MIC_DEV_BASE + i, name, active);
+            let audio_menu = CreatePopupMenu();
+            if !audio_menu.is_null() {
+                append(audio_menu, MENU_VOICE_TOGGLE, "Voice Output", self.config.voice_enabled);
+                AppendMenuW(audio_menu, MF_SEPARATOR, 0, ptr::null());
+
+                let mic_menu = CreatePopupMenu();
+                if !mic_menu.is_null() {
+                    let is_auto = self.config.mic_device.eq_ignore_ascii_case("auto");
+                    append(mic_menu, MENU_MIC_AUTO, "Auto (Bluetooth / Headset)", is_auto);
+                    for (i, (_, name)) in mic_devs.iter().enumerate() {
+                        let active = !is_auto
+                            && name.to_ascii_lowercase().contains(&self.config.mic_device.to_ascii_lowercase());
+                        append(mic_menu, MENU_MIC_DEV_BASE + i, name, active);
+                    }
+                    let w_sub = wide_null("Microphone");
+                    AppendMenuW(audio_menu, MF_POPUP, mic_menu as usize, w_sub.as_ptr());
                 }
-                let w_sub = wide_null("Microphone");
-                AppendMenuW(menu, MF_POPUP, mic_menu as usize, w_sub.as_ptr());
+
+                let lang_menu = CreatePopupMenu();
+                if !lang_menu.is_null() {
+                    append(lang_menu, MENU_LANG_AUTO, "Auto Detect (EN / ML)", self.config.speech_lang == "auto");
+                    append(lang_menu, MENU_LANG_ML, "Malayalam (ml)", self.config.speech_lang == "ml");
+                    append(lang_menu, MENU_LANG_EN, "English (en)", self.config.speech_lang == "en");
+                    let w_sub = wide_null("Speech Language");
+                    AppendMenuW(audio_menu, MF_POPUP, lang_menu as usize, w_sub.as_ptr());
+                }
+
+                let w_sub = wide_null("Voice && Audio");
+                AppendMenuW(menu, MF_POPUP, audio_menu as usize, w_sub.as_ptr());
             }
 
-            // Speech language submenu (Auto / Malayalam / English)
-            let lang_menu = CreatePopupMenu();
-            if !lang_menu.is_null() {
-                append(lang_menu, MENU_LANG_AUTO, "Auto Detect (English / Malayalam)", self.config.speech_lang == "auto");
-                append(lang_menu, MENU_LANG_ML, "Malayalam (ml)", self.config.speech_lang == "ml");
-                append(lang_menu, MENU_LANG_EN, "English (en)", self.config.speech_lang == "en");
-                let w_sub = wide_null("Speech Language");
-                AppendMenuW(menu, MF_POPUP, lang_menu as usize, w_sub.as_ptr());
-            }
-
-            // AI / Key submenu
-            let ai_menu = CreatePopupMenu();
-            if !ai_menu.is_null() {
-                let has = secrets::has_key(self.provider.key_name());
-                let label = if has {
-                    "Update Groq API Key… (saved)"
-                } else {
-                    "Set Groq API Key…"
-                };
-                append(ai_menu, MENU_SET_API_KEY, label, has);
-                let has_az = secrets::has_key("azure_speech");
-                let az_label = if has_az {
-                    format!("Update Azure Speech Key… ({})", self.config.azure_region)
-                } else {
-                    "Set Azure Speech Key… (Free Malayalam TTS)".to_string()
-                };
-                append(ai_menu, MENU_SET_AZURE_KEY, &az_label, has_az);
-                AppendMenuW(ai_menu, MF_SEPARATOR, 0, ptr::null());
-                append(ai_menu, MENU_CLEAR_HISTORY, "Clear Chat History", false);
-                if has {
-                    append(ai_menu, MENU_CLEAR_KEY, "Remove Saved Groq Key", false);
-                }
-                if has_az {
-                    append(ai_menu, MENU_CLEAR_AZURE_KEY, "Remove Saved Azure Key", false);
-                }
-                let w_sub = wide_null("AI Brain & Voice");
-                AppendMenuW(menu, MF_POPUP, ai_menu as usize, w_sub.as_ptr());
-            }
-
-            // Memory & Tasks submenu
+            // Memory && Reminders submenu
             let mem_menu = CreatePopupMenu();
             if !mem_menu.is_null() {
-                append(mem_menu, MENU_SHOW_TASKS, "Show Pending Tasks", false);
-                append(mem_menu, MENU_SHOW_MEMORIES, "Show Saved Memories", false);
+                append(mem_menu, MENU_SHOW_TASKS, "Pending Tasks", false);
+                append(mem_menu, MENU_SHOW_MEMORIES, "Saved Memories", false);
                 AppendMenuW(mem_menu, MF_SEPARATOR, 0, ptr::null());
                 append(mem_menu, MENU_HYDRATION_TOGGLE, "Hydration Reminder (60 min)", self.config.hydration_mins > 0);
                 append(mem_menu, MENU_BREAK_TOGGLE, "Break Reminder (50 min)", self.config.break_mins > 0);
                 AppendMenuW(mem_menu, MF_SEPARATOR, 0, ptr::null());
                 append(mem_menu, MENU_OPEN_DATA_DIR, "Open Memory Folder", false);
-                let w_sub = wide_null("Memory & Tasks");
+                let w_sub = wide_null("Memory && Reminders");
                 AppendMenuW(menu, MF_POPUP, mem_menu as usize, w_sub.as_ptr());
             }
 
-            // Clock, Timer & Calendar submenu (native Windows integration)
-            let clock_menu = CreatePopupMenu();
-            if !clock_menu.is_null() {
-                append(clock_menu, MENU_CLOCK_OPEN_WIN, "Open Windows Clock (Alarms / Timer)", false);
-                append(clock_menu, MENU_CLOCK_SHOW_TIME, "Show Current Time", false);
-                AppendMenuW(clock_menu, MF_SEPARATOR, 0, ptr::null());
+            // Clock && Dev submenu
+            let tools_menu = CreatePopupMenu();
+            if !tools_menu.is_null() {
+                append(tools_menu, MENU_CLOCK_OPEN_WIN, "Open Windows Clock", false);
+                append(tools_menu, MENU_CLOCK_SHOW_TIME, "Show Current Time", false);
+                AppendMenuW(tools_menu, MF_SEPARATOR, 0, ptr::null());
                 let sw_label = if self.stopwatch.is_running() {
                     format!("Stop Stopwatch ({})", self.stopwatch.format_elapsed())
                 } else {
                     format!("Start Stopwatch ({})", self.stopwatch.format_elapsed())
                 };
-                append(clock_menu, MENU_CLOCK_SW_TOGGLE, &sw_label, self.stopwatch.is_running());
-                append(clock_menu, MENU_CLOCK_SW_RESET, "Reset Stopwatch", false);
-                AppendMenuW(clock_menu, MF_SEPARATOR, 0, ptr::null());
-                append(clock_menu, MENU_CLOCK_EXPORT_ICS, "Add Last Reminder to Calendar (.ics)", false);
-                let w_sub = wide_null("Clock & Timer");
-                AppendMenuW(menu, MF_POPUP, clock_menu as usize, w_sub.as_ptr());
-            }
+                append(tools_menu, MENU_CLOCK_SW_TOGGLE, &sw_label, self.stopwatch.is_running());
+                append(tools_menu, MENU_CLOCK_SW_RESET, "Reset Stopwatch", false);
+                append(tools_menu, MENU_CLOCK_EXPORT_ICS, "Export Reminder (.ics)", false);
+                AppendMenuW(tools_menu, MF_SEPARATOR, 0, ptr::null());
 
-            // Dev Assistant (Safe / Permission-Gated) submenu
-            let dev_menu = CreatePopupMenu();
-            if !dev_menu.is_null() {
                 let has_dir = !self.config.project_dir.is_empty();
                 let dir_label = if has_dir {
                     "Change Project Folder…"
                 } else {
                     "Choose Project Folder…"
                 };
-                append(dev_menu, MENU_DEV_PICK_DIR, dir_label, has_dir);
-                append(dev_menu, MENU_DEV_PERM_READ, "Permission: Read Files & Git", self.config.perm_read);
-                append(dev_menu, MENU_DEV_PERM_CMD, "Permission: Run Approved Commands", self.config.perm_cmd);
-                AppendMenuW(dev_menu, MF_SEPARATOR, 0, ptr::null());
-                append(dev_menu, MENU_DEV_GIT_STATUS, "Check Git Status", false);
-                append(dev_menu, MENU_DEV_LIST_FILES, "Show Project Structure", false);
+                append(tools_menu, MENU_DEV_PICK_DIR, dir_label, has_dir);
+                append(tools_menu, MENU_DEV_PERM_READ, "Read Files && Git", self.config.perm_read);
+                append(tools_menu, MENU_DEV_PERM_CMD, "Run Approved Commands", self.config.perm_cmd);
+                append(tools_menu, MENU_DEV_GIT_STATUS, "Check Git Status", false);
+                append(tools_menu, MENU_DEV_LIST_FILES, "Show Project Structure", false);
                 if has_dir {
-                    AppendMenuW(dev_menu, MF_SEPARATOR, 0, ptr::null());
-                    append(dev_menu, MENU_DEV_CLEAR_DIR, "Remove Project Folder", false);
+                    append(tools_menu, MENU_DEV_CLEAR_DIR, "Remove Project Folder", false);
                 }
-                let w_sub = wide_null("Dev Assistant (Safe)");
-                AppendMenuW(menu, MF_POPUP, dev_menu as usize, w_sub.as_ptr());
+
+                let w_sub = wide_null("Clock && Dev");
+                AppendMenuW(menu, MF_POPUP, tools_menu as usize, w_sub.as_ptr());
             }
 
-            // Set State submenu
-            let sub = CreatePopupMenu();
-            if !sub.is_null() {
-                append(sub, MENU_STATE_IDLE, "Idle", self.state == CompanionState::Idle);
-                append(sub, MENU_STATE_REACT, "React", self.state == CompanionState::Reacting);
-                append(sub, MENU_STATE_STRETCH, "Stretch", self.state == CompanionState::Stretching);
-                append(sub, MENU_STATE_EXERCISE, "Exercise", self.state == CompanionState::Exercising);
-                append(sub, MENU_STATE_SING, "Sing", self.state == CompanionState::Singing);
-                append(sub, MENU_STATE_PEEK, "Peek", self.state == CompanionState::Peeking);
-                append(sub, MENU_STATE_THINK, "Think", self.state == CompanionState::Thinking);
-                append(sub, MENU_STATE_SLEEP, "Sleep", self.state == CompanionState::Sleeping);
-                let w_sub = wide_null("Set State");
-                AppendMenuW(menu, MF_POPUP, sub as usize, w_sub.as_ptr());
-            }
+            // Settings submenu
+            let settings_menu = CreatePopupMenu();
+            if !settings_menu.is_null() {
+                let pers_menu = CreatePopupMenu();
+                if !pers_menu.is_null() {
+                    append(
+                        pers_menu,
+                        MENU_PERS_DIRECT,
+                        &Personality::Direct.label().replace('&', "&&"),
+                        self.config.personality == Personality::Direct,
+                    );
+                    append(
+                        pers_menu,
+                        MENU_PERS_FRIENDLY,
+                        &Personality::Friendly.label().replace('&', "&&"),
+                        self.config.personality == Personality::Friendly,
+                    );
+                    append(
+                        pers_menu,
+                        MENU_PERS_CALM,
+                        &Personality::Calm.label().replace('&', "&&"),
+                        self.config.personality == Personality::Calm,
+                    );
+                    let w_sub = wide_null("Personality");
+                    AppendMenuW(settings_menu, MF_POPUP, pers_menu as usize, w_sub.as_ptr());
+                }
 
-            append(menu, MENU_AUTO_LIFE, "Autonomous Life (Walk / Play)", self.config.auto_life);
+                let keys_menu = CreatePopupMenu();
+                if !keys_menu.is_null() {
+                    let has = secrets::has_key(self.provider.key_name());
+                    let has_bk = secrets::has_key("groq_backup");
+                    let has_gem = secrets::has_key("gemini");
+                    let has_az = secrets::has_key("azure_speech");
+
+                    append(
+                        keys_menu,
+                        MENU_SET_API_KEY,
+                        if has { "Update Groq Key…" } else { "Set Groq Key…" },
+                        has,
+                    );
+                    append(
+                        keys_menu,
+                        MENU_SET_BACKUP_KEY,
+                        if has_bk { "Update Backup Groq Key…" } else { "Set Backup Groq Key…" },
+                        has_bk,
+                    );
+                    append(
+                        keys_menu,
+                        MENU_SET_GEMINI_KEY,
+                        if has_gem { "Update Gemini Key…" } else { "Set Gemini Key…" },
+                        has_gem,
+                    );
+                    let az_label = if has_az {
+                        format!("Update Azure Speech Key… ({})", self.config.azure_region)
+                    } else {
+                        "Set Azure Speech Key…".to_string()
+                    };
+                    append(keys_menu, MENU_SET_AZURE_KEY, &az_label, has_az);
+
+                    if has || has_bk || has_gem || has_az {
+                        AppendMenuW(keys_menu, MF_SEPARATOR, 0, ptr::null());
+                        if has {
+                            append(keys_menu, MENU_CLEAR_KEY, "Remove Groq Key", false);
+                        }
+                        if has_bk {
+                            append(keys_menu, MENU_CLEAR_BACKUP_KEY, "Remove Backup Groq Key", false);
+                        }
+                        if has_gem {
+                            append(keys_menu, MENU_CLEAR_GEMINI_KEY, "Remove Gemini Key", false);
+                        }
+                        if has_az {
+                            append(keys_menu, MENU_CLEAR_AZURE_KEY, "Remove Azure Key", false);
+                        }
+                    }
+
+                    let w_sub = wide_null("API Keys");
+                    AppendMenuW(settings_menu, MF_POPUP, keys_menu as usize, w_sub.as_ptr());
+                }
+
+                AppendMenuW(settings_menu, MF_SEPARATOR, 0, ptr::null());
+                append(settings_menu, MENU_AUTO_LIFE, "Autonomous Life", self.config.auto_life);
+                append(settings_menu, MENU_STARTUP_TOGGLE, "Start with Windows", is_startup_enabled());
+                AppendMenuW(settings_menu, MF_SEPARATOR, 0, ptr::null());
+                append(settings_menu, MENU_CLEAR_HISTORY, "Clear Chat History", false);
+
+                let w_sub = wide_null("Settings");
+                AppendMenuW(menu, MF_POPUP, settings_menu as usize, w_sub.as_ptr());
+            }
 
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-            append(menu, MENU_STARTUP_TOGGLE, "Start with Windows", is_startup_enabled());
             append(menu, MENU_TOGGLE_HIDE, if self.hidden { "Show Laila" } else { "Hide Laila" }, false);
-            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             append(menu, MENU_EXIT, "Exit", false);
 
             let mut pt = POINT::default();
@@ -1542,12 +1600,17 @@ impl LailaApp {
                 MENU_MIC_TOGGLE => self.toggle_mic(),
                 MENU_TALK => self.show_input(InputMode::Chat),
                 MENU_LOOK_SCREEN => self.trigger_screen_vision("Look at my screen and tell me what I'm doing or what tasks you see."),
-                MENU_SAY_HELLO => {
-                    let seed = self.rand_u32();
-                    self.say(persona::greeting_varied(self.config.personality, seed), 4.5);
-                }
-                MENU_WALK_IN => self.start_walk_in(),
                 MENU_SET_API_KEY => self.show_input(InputMode::ApiKey),
+                MENU_SET_BACKUP_KEY => self.show_input(InputMode::BackupApiKey),
+                MENU_CLEAR_BACKUP_KEY => {
+                    secrets::delete_key("groq_backup");
+                    self.say("Removed your backup Groq API key.", 3.5);
+                }
+                MENU_SET_GEMINI_KEY => self.show_input(InputMode::GeminiKey),
+                MENU_CLEAR_GEMINI_KEY => {
+                    secrets::delete_key("gemini");
+                    self.say("Removed Gemini STT key. Using Groq Whisper.", 4.0);
+                }
                 MENU_CLEAR_KEY => {
                     secrets::delete_key(self.provider.key_name());
                     self.say("Removed your saved Groq API key.", 3.8);
@@ -1686,27 +1749,6 @@ impl LailaApp {
                         self.say(msg, 3.8);
                     }
                 }
-                MENU_STATE_IDLE => {
-                    self.state = CompanionState::Idle;
-                    self.state_until = None;
-                    self.bubble_text = None;
-                    self.bubble_until = None;
-                    self.dirty = true;
-                }
-                MENU_STATE_REACT => {
-                    self.state = CompanionState::Reacting;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_millis(1800));
-                    self.bubble_text = Some("Hey! Need a hand?".to_string());
-                    self.bubble_until = Some(now + Duration::from_secs(3));
-                    self.dirty = true;
-                }
-                MENU_STATE_THINK => {
-                    self.state = CompanionState::Thinking;
-                    self.state_started = now;
-                    self.state_until = None;
-                    self.dirty = true;
-                }
                 MENU_AUTO_LIFE => {
                     self.config.auto_life = !self.config.auto_life;
                     self.config.save();
@@ -1716,40 +1758,6 @@ impl LailaApp {
                     } else {
                         self.say("Okay, I'll stay put in my corner.", 3.5);
                     }
-                }
-                MENU_STATE_STRETCH => {
-                    self.state = CompanionState::Stretching;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_millis(4000));
-                    self.dirty = true;
-                }
-                MENU_STATE_EXERCISE => {
-                    self.state = CompanionState::Exercising;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_millis(4000));
-                    self.dirty = true;
-                }
-                MENU_STATE_SING => {
-                    self.state = CompanionState::Singing;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_millis(4500));
-                    self.dirty = true;
-                }
-                MENU_STATE_PEEK => {
-                    let line = persona::peek_line(self.rand_u32());
-                    self.say(line, 5.2);
-                    self.state = CompanionState::Peeking;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_millis(5200));
-                    self.dirty = true;
-                }
-                MENU_STATE_SLEEP => {
-                    self.state = CompanionState::Sleeping;
-                    self.state_started = now;
-                    self.state_until = None;
-                    self.bubble_text = None;
-                    self.bubble_until = None;
-                    self.dirty = true;
                 }
                 MENU_TOGGLE_HIDE => {
                     self.hidden = !self.hidden;
@@ -1799,6 +1807,45 @@ impl LailaApp {
     fn handle_events(&mut self) {
         for ev in drain_events() {
             match ev {
+                PendingEvent::MouseMove { x, y } => {
+                    if self.dragging {
+                        let mut pt = POINT::default();
+                        unsafe { GetCursorPos(&mut pt); }
+                        let dx = pt.x - self.drag_start_cursor.0;
+                        let dy = pt.y - self.drag_start_cursor.1;
+                        if dx.abs() > 6 || dy.abs() > 6 {
+                            self.drag_moved = true;
+                            self.pos_x = self.drag_start_pos.0 + dx;
+                            self.pos_y = self.drag_start_pos.1 + dy;
+                            self.dirty = true;
+                        }
+                    } else if !self.mic.is_recording()
+                        && !self.ai_busy
+                        && !self.hit_mic(x, y)
+                        && self.state != CompanionState::Walking
+                    {
+                        let char_scale = self.scale * self.config.scale_factor;
+                        let head_y = self.win_h as f32 - 44.0 * char_scale;
+                        let now = Instant::now();
+                        if (y as f32) < head_y {
+                            if self.state != CompanionState::Headpat {
+                                self.state = CompanionState::Headpat;
+                                self.state_started = now;
+                                self.state_until = Some(now + Duration::from_millis(900));
+                                self.dirty = true;
+                            } else {
+                                self.state_until = Some(now + Duration::from_millis(700));
+                            }
+                        } else if self.state != CompanionState::Tickle {
+                            self.state = CompanionState::Tickle;
+                            self.state_started = now;
+                            self.state_until = Some(now + Duration::from_millis(850));
+                            self.dirty = true;
+                        } else {
+                            self.state_until = Some(now + Duration::from_millis(650));
+                        }
+                    }
+                }
                 PendingEvent::LeftClick { x, y } => {
                     if self.hit_mic(x, y) {
                         self.toggle_mic();
@@ -1809,9 +1856,78 @@ impl LailaApp {
                                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                             }
                         }
-                        if !self.mic.is_recording() && !self.ai_busy {
-                            let seed = self.rand_u32();
-                            self.say(persona::greeting_varied(self.config.personality, seed), 4.0);
+                        let mut pt = POINT::default();
+                        unsafe {
+                            GetCursorPos(&mut pt);
+                            SetCapture(self.hwnd);
+                        }
+                        self.dragging = true;
+                        self.drag_moved = false;
+                        self.drag_start_cursor = (pt.x, pt.y);
+                        self.drag_start_pos = (self.pos_x, self.pos_y);
+                        self.drag_click_local = (x, y);
+                    }
+                }
+                PendingEvent::LeftUp => {
+                    if !self.dragging {
+                        continue;
+                    }
+                    self.dragging = false;
+                    unsafe { ReleaseCapture(); }
+                    let now = Instant::now();
+                    if self.drag_moved {
+                        // Snap smoothly back into the nearest bottom corner so she never blocks center work!
+                        let mid = (self.work_area.left + self.work_area.right) / 2;
+                        let center_x = self.pos_x + (self.win_w as i32) / 2;
+                        let dest_corner = if center_x < mid {
+                            Corner::BottomLeft
+                        } else {
+                            Corner::BottomRight
+                        };
+                        let (dx, dy) = self.corner_coords(dest_corner);
+                        self.start_x = self.pos_x;
+                        self.start_y = self.pos_y;
+                        self.target_x = dx;
+                        self.target_y = dy;
+                        self.facing = if dx < self.start_x { -1.0 } else { 1.0 };
+                        self.corner = dest_corner;
+                        let dist = ((dx - self.start_x) as f32).hypot((dy - self.start_y) as f32);
+                        self.walk_duration_secs = (dist / 420.0).clamp(0.45, 2.2);
+                        self.state = CompanionState::Walking;
+                        self.state_started = now;
+                        self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
+                        self.dirty = true;
+                    } else if !self.mic.is_recording() && !self.ai_busy {
+                        let y = self.drag_click_local.1;
+                        let char_scale = self.scale * self.config.scale_factor;
+                        let head_y = self.win_h as f32 - 44.0 * char_scale;
+                        let seed = self.rand_u32() as usize;
+                        if (y as f32) < head_y {
+                            const PATS: &[&str] = &[
+                                "Hehe, headpats!",
+                                "Hey, easy with the crests!",
+                                "Okay fine, that feels nice.",
+                                "More pats please!",
+                            ];
+                            self.state = CompanionState::Headpat;
+                            self.state_started = now;
+                            self.state_until = Some(now + Duration::from_millis(1600));
+                            self.bubble_text = Some(PATS[seed % PATS.len()].to_string());
+                            self.bubble_until = Some(now + Duration::from_millis(2600));
+                            self.dirty = true;
+                        } else {
+                            const TICKLES: &[&str] = &[
+                                "Hey, ticklish!",
+                                "Boop!",
+                                "Whoa careful!",
+                                "Stop stop, that tickles!",
+                            ];
+                            self.state = CompanionState::Tickle;
+                            self.state_started = now;
+                            self.state_until = Some(now + Duration::from_millis(1500));
+                            self.bubble_text = Some(TICKLES[seed % TICKLES.len()].to_string());
+                            self.bubble_until = Some(now + Duration::from_millis(2500));
+                            self.dirty = true;
                         }
                     }
                 }
@@ -1905,6 +2021,42 @@ impl LailaApp {
                         }
                     }
                 }
+                InputEvent::SubmitBackupApiKey(key) => {
+                    self.input.hide();
+                    let cleaned = key.trim().trim_matches('"').trim_matches('\'').trim();
+                    if cleaned.is_empty() {
+                        continue;
+                    }
+                    match secrets::save_key("groq_backup", cleaned) {
+                        Ok(()) => {
+                            self.say(
+                                "Backup Groq key saved securely! I'll switch to it automatically if your main key hits a limit.",
+                                5.5,
+                            );
+                        }
+                        Err(e) => {
+                            self.say(&format!("Could not save backup key: {}", e), 5.0);
+                        }
+                    }
+                }
+                InputEvent::SubmitGeminiKey(key) => {
+                    self.input.hide();
+                    let cleaned = key.trim().trim_matches('"').trim_matches('\'').trim();
+                    if cleaned.is_empty() {
+                        continue;
+                    }
+                    match secrets::save_key("gemini", cleaned) {
+                        Ok(()) => {
+                            self.say(
+                                "Gemini key saved securely! I'll use it first for Malayalam & English voice.",
+                                5.5,
+                            );
+                        }
+                        Err(e) => {
+                            self.say(&format!("Could not save Gemini key: {}", e), 5.0);
+                        }
+                    }
+                }
                 InputEvent::Dismiss => {
                     self.input.hide();
                 }
@@ -1968,7 +2120,11 @@ impl LailaApp {
             } else {
                 char_cx - 12.0 * self.scale
             };
-            let anchor_y = char_foot_y - 72.0 * char_scale;
+            let anchor_y = if self.state == CompanionState::Peeking {
+                char_foot_y - 30.0 * char_scale
+            } else {
+                char_foot_y - 72.0 * char_scale
+            };
             draw_speech_bubble(
                 &mut self.canvas,
                 &self.text_renderer,
@@ -2132,9 +2288,24 @@ impl LailaApp {
             }
 
             if let Some(until) = self.state_until {
-                if now >= until && self.state != CompanionState::Walking {
-                    self.state = CompanionState::Idle;
-                    self.state_until = None;
+                if now >= until && self.state != CompanionState::Walking && !self.dragging {
+                    // Safety net: if Laila ever ended up away from her corner, walk straight home!
+                    let (cx, cy) = self.corner_coords(self.corner);
+                    if (self.pos_x - cx).abs() > 16 || (self.pos_y - cy).abs() > 16 {
+                        self.start_x = self.pos_x;
+                        self.start_y = self.pos_y;
+                        self.target_x = cx;
+                        self.target_y = cy;
+                        self.facing = if cx < self.start_x { -1.0 } else { 1.0 };
+                        let dist = ((cx - self.start_x) as f32).hypot((cy - self.start_y) as f32);
+                        self.walk_duration_secs = (dist / 420.0).clamp(0.45, 2.2);
+                        self.state = CompanionState::Walking;
+                        self.state_started = now;
+                        self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
+                    } else {
+                        self.state = CompanionState::Idle;
+                        self.state_until = None;
+                    }
                     self.dirty = true;
                 }
             }
@@ -2176,6 +2347,10 @@ impl LailaApp {
                         | CompanionState::Exercising
                         | CompanionState::Singing
                         | CompanionState::Peeking
+                        | CompanionState::Headpat
+                        | CompanionState::Tickle
+                        | CompanionState::Dancing
+                        | CompanionState::Flying
                 );
             if self.dirty || (animating && !self.hidden) {
                 self.render(now);
@@ -2191,7 +2366,7 @@ impl LailaApp {
                 } else {
                     match self.state {
                         CompanionState::Walking => Duration::from_millis(33),
-                        CompanionState::Talking | CompanionState::Reacting | CompanionState::Stretching | CompanionState::Exercising | CompanionState::Singing | CompanionState::Peeking => Duration::from_millis(50),
+                        CompanionState::Talking | CompanionState::Reacting | CompanionState::Stretching | CompanionState::Exercising | CompanionState::Singing | CompanionState::Peeking | CompanionState::Headpat | CompanionState::Tickle | CompanionState::Dancing | CompanionState::Flying => Duration::from_millis(45),
                         CompanionState::Thinking | CompanionState::Sleeping => Duration::from_millis(180),
                         CompanionState::Idle => {
                             let mut w = if self.blink_active {
@@ -2251,6 +2426,19 @@ impl Drop for LailaApp {
                 DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+fn friendly_error_message(raw: &str) -> String {
+    let low = raw.to_ascii_lowercase();
+    if low.contains("429") || low.contains("rate") || low.contains("limit") || low.contains("quota") || low.contains("exceeded") {
+        "Hey P, I hit my free limit for a bit! Give me a minute and try again.".to_string()
+    } else if low.contains("401") || low.contains("invalid api key") || low.contains("invalid_api_key") {
+        "My API key looks off — check it in right-click -> AI Brain.".to_string()
+    } else if low.contains("network") || low.contains("no response") || low.contains("winhttp") || low.contains("timeout") {
+        "Can't reach the internet right now. Try again in a moment!".to_string()
+    } else {
+        "Oops, something glitched on my end. Try saying that again!".to_string()
     }
 }
 

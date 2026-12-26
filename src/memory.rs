@@ -44,6 +44,15 @@ pub fn data_dir() -> Option<PathBuf> {
 pub(crate) fn atomic_write(path: &PathBuf, content: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
+        // Keep a rolling crash-safe backup copy in `%APPDATA%\Laila\backups\`.
+        if path.exists() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
+            if let Some(fname) = path.file_name() {
+                let bak_dir = parent.join("backups");
+                let _ = fs::create_dir_all(&bak_dir);
+                let bak_path = bak_dir.join(format!("{}.bak", fname.to_string_lossy()));
+                let _ = fs::copy(path, bak_path);
+            }
+        }
     }
     let tmp = path.with_extension("tmp");
     if fs::write(&tmp, content).is_ok() {
@@ -545,8 +554,8 @@ fn infer_category(text: &str) -> &'static str {
 fn parse_trailing_duration(s: &str) -> Option<(u64, String)> {
     let low = s.to_ascii_lowercase();
     let idx = low.rfind(" in ")?;
-    let before = s[..idx].trim();
-    let after = s[idx + 4..].trim();
+    let before = s.get(..idx)?.trim();
+    let after = s.get(idx + 4..)?.trim();
     let mut parts = after.split_whitespace();
     let num = word_to_num(parts.next()?)?;
     let unit = parts.next()?.trim_end_matches(&[',', '.', '!'][..]).to_ascii_lowercase();
@@ -662,5 +671,15 @@ mod tests {
             }
             _ => panic!("failed: set a timer for 5 minutes tea"),
         }
+        match parse_local_action("set a timer for 20 sec") {
+            Some(LocalAction::RemindIn { delay_secs, text }) => {
+                assert_eq!(delay_secs, 20);
+                assert_eq!(text, "Timer finished");
+            }
+            _ => panic!("failed: set a timer for 20 sec"),
+        }
+        // Must never panic on Unicode/Malayalam mixed with " in "
+        let _ = parse_local_action("remind me എനിക്ക് വെള്ളം in 20 sec");
+        let _ = parse_local_action("remember മലയാളം in 10 seconds");
     }
 }

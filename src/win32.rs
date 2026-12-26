@@ -70,7 +70,9 @@ pub const WM_KEYDOWN: UINT = 0x0100;
 pub const WM_CHAR: UINT = 0x0102;
 pub const WM_CTLCOLOREDIT: UINT = 0x0133;
 pub const WM_LBUTTONDOWN: UINT = 0x0201;
+pub const WM_LBUTTONUP: UINT = 0x0202;
 pub const WM_LBUTTONDBLCLK: UINT = 0x0203;
+pub const WM_MOUSEMOVE: UINT = 0x0200;
 pub const WM_RBUTTONUP: UINT = 0x0205;
 pub const WM_DPICHANGED: UINT = 0x02E0;
 pub const WM_HOTKEY: UINT = 0x0312;
@@ -378,6 +380,8 @@ extern "system" {
     pub fn MonitorFromPoint(pt: POINT, dwFlags: DWORD) -> HMONITOR;
     pub fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *mut MONITORINFO) -> BOOL;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    pub fn SetCapture(hWnd: HWND) -> HWND;
+    pub fn ReleaseCapture() -> BOOL;
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;
     pub fn CreatePopupMenu() -> HMENU;
     pub fn AppendMenuW(hMenu: HMENU, uFlags: UINT, uIDNewItem: usize, lpNewItem: *const u16) -> BOOL;
@@ -500,9 +504,15 @@ pub fn show_tray_toast(hwnd: HWND, tray_id: UINT, title: &str, body: &str) {
         let wt = wide_null(title);
         let tn = wt.len().min(nid.szInfoTitle.len());
         nid.szInfoTitle[..tn].copy_from_slice(&wt[..tn]);
+        if !nid.szInfoTitle.is_empty() && tn == nid.szInfoTitle.len() {
+            nid.szInfoTitle[tn - 1] = 0;
+        }
         let wb = wide_null(body);
         let bn = wb.len().min(nid.szInfo.len());
         nid.szInfo[..bn].copy_from_slice(&wb[..bn]);
+        if !nid.szInfo.is_empty() && bn == nid.szInfo.len() {
+            nid.szInfo[bn - 1] = 0;
+        }
         Shell_NotifyIconW(NIM_MODIFY, &mut nid);
     }
 }

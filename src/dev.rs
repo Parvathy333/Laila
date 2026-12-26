@@ -77,11 +77,231 @@ pub fn pick_project_folder(owner: HWND) -> Option<String> {
     }
 }
 
-/// Explicit native Yes/No consent prompt before running a command or sending file contents to Groq.
+/// Modern, clean Windows 11-style consent dialog (rounded corners, Segoe UI, soft palette).
+/// Falls back to MessageBoxW only if window creation ever fails.
 pub fn confirm_action(owner: HWND, title: &str, body: &str) -> bool {
-    let wt = wide_null(title);
-    let wb = wide_null(body);
-    unsafe { MessageBoxW(owner, wb.as_ptr(), wt.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) == IDYES }
+    use crate::win32::*;
+    use std::cell::Cell;
+
+    const BTN_ALLOW: usize = 2001;
+    const BTN_CANCEL: usize = 2002;
+    const WM_COMMAND: UINT = 0x0111;
+    const BS_PUSHBUTTON: DWORD = 0x0000_0000;
+    const BS_DEFPUSHBUTTON: DWORD = 0x0000_0001;
+    const WM_PAINT: UINT = 0x000F;
+    const WM_CTLCOLORSTATIC: UINT = 0x0138;
+    const SS_LEFT: DWORD = 0x0000_0000;
+
+    thread_local! {
+        static RESULT: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_COMMAND => {
+                let id = wparam & 0xFFFF;
+                if id == BTN_ALLOW {
+                    RESULT.with(|r| r.set(Some(true)));
+                    return 0;
+                } else if id == BTN_CANCEL {
+                    RESULT.with(|r| r.set(Some(false)));
+                    return 0;
+                }
+                0
+            }
+            WM_CTLCOLORSTATIC => {
+                let hdc = wparam as HDC;
+                SetTextColor(hdc, 0x0040_2A20); // dark slate ink (BGR)
+                SetBkColor(hdc, 0x00FF_FCFA);   // crisp porcelain white (BGR)
+                GetSysColorBrush(COLOR_WINDOW) as LRESULT
+            }
+            WM_KEYDOWN => {
+                if wparam == VK_ESCAPE {
+                    RESULT.with(|r| r.set(Some(false)));
+                    return 0;
+                } else if wparam == VK_RETURN {
+                    RESULT.with(|r| r.set(Some(true)));
+                    return 0;
+                }
+                0
+            }
+            WM_CLOSE => {
+                RESULT.with(|r| r.set(Some(false)));
+                0
+            }
+            WM_PAINT => DefWindowProcW(hwnd, msg, wparam, lparam),
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    RESULT.with(|r| r.set(None));
+
+    unsafe {
+        let hinst = GetModuleHandleW(ptr::null());
+        let cls = wide_null("LailaModernConsentDlg");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as UINT,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(dlg_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: ptr::null_mut(),
+            hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
+            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            lpszMenuName: ptr::null(),
+            lpszClassName: cls.as_ptr(),
+            hIconSm: ptr::null_mut(),
+        };
+        RegisterClassExW(&wc);
+
+        let dpi = if !owner.is_null() { GetDpiForWindow(owner).max(96) } else { GetDpiForSystem().max(96) };
+        let s = dpi as f32 / 96.0;
+        let dlg_w = (360.0 * s).round() as i32;
+        let dlg_h = (196.0 * s).round() as i32;
+        let work = primary_work_area();
+        let x = work.left + (work.right - work.left - dlg_w) / 2;
+        let y = work.top + (work.bottom - work.top - dlg_h) / 2;
+
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            cls.as_ptr(),
+            wide_null(title).as_ptr(),
+            WS_POPUP | WS_BORDER,
+            x,
+            y,
+            dlg_w,
+            dlg_h,
+            owner,
+            ptr::null_mut(),
+            hinst,
+            ptr::null_mut(),
+        );
+        if hwnd.is_null() {
+            let wt = wide_null(title);
+            let wb = wide_null(body);
+            return MessageBoxW(owner, wb.as_ptr(), wt.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) == IDYES;
+        }
+
+        // Rounded corners on Windows 11
+        let corner_pref: u32 = 2; // DWMWCP_ROUND
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            33,
+            &corner_pref as *const u32 as *const c_void,
+            std::mem::size_of::<u32>() as DWORD,
+        );
+
+        let font_title = CreateFontW(
+            -(17.0 * s).round() as i32,
+            0, 0, 0, FW_SEMIBOLD, 0, 0, 0,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
+            wide_null("Segoe UI").as_ptr(),
+        );
+        let font_body = CreateFontW(
+            -(13.5 * s).round() as i32,
+            0, 0, 0, FW_NORMAL, 0, 0, 0,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
+            wide_null("Segoe UI").as_ptr(),
+        );
+
+        let pad = (22.0 * s).round() as i32;
+        let lbl_title = CreateWindowExW(
+            0,
+            wide_null("STATIC").as_ptr(),
+            wide_null(title).as_ptr(),
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            pad,
+            (18.0 * s).round() as i32,
+            dlg_w - pad * 2,
+            (26.0 * s).round() as i32,
+            hwnd,
+            ptr::null_mut(),
+            hinst,
+            ptr::null_mut(),
+        );
+        SendMessageW(lbl_title, WM_SETFONT, font_title as WPARAM, 1);
+
+        let lbl_body = CreateWindowExW(
+            0,
+            wide_null("STATIC").as_ptr(),
+            wide_null(body).as_ptr(),
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            pad,
+            (52.0 * s).round() as i32,
+            dlg_w - pad * 2,
+            (84.0 * s).round() as i32,
+            hwnd,
+            ptr::null_mut(),
+            hinst,
+            ptr::null_mut(),
+        );
+        SendMessageW(lbl_body, WM_SETFONT, font_body as WPARAM, 1);
+
+        let btn_w = (96.0 * s).round() as i32;
+        let btn_h = (32.0 * s).round() as i32;
+        let btn_y = dlg_h - btn_h - (18.0 * s).round() as i32;
+
+        let btn_cancel = CreateWindowExW(
+            0,
+            wide_null("BUTTON").as_ptr(),
+            wide_null("Cancel").as_ptr(),
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            dlg_w - pad - btn_w * 2 - (10.0 * s).round() as i32,
+            btn_y,
+            btn_w,
+            btn_h,
+            hwnd,
+            BTN_CANCEL as HMENU,
+            hinst,
+            ptr::null_mut(),
+        );
+        SendMessageW(btn_cancel, WM_SETFONT, font_body as WPARAM, 1);
+
+        let btn_allow = CreateWindowExW(
+            0,
+            wide_null("BUTTON").as_ptr(),
+            wide_null("Allow").as_ptr(),
+            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            dlg_w - pad - btn_w,
+            btn_y,
+            btn_w,
+            btn_h,
+            hwnd,
+            BTN_ALLOW as HMENU,
+            hinst,
+            ptr::null_mut(),
+        );
+        SendMessageW(btn_allow, WM_SETFONT, font_body as WPARAM, 1);
+
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        SetFocus(btn_allow);
+
+        let mut msg = MSG::default();
+        loop {
+            if let Some(ans) = RESULT.with(|r| r.get()) {
+                DestroyWindow(hwnd);
+                DeleteObject(font_title);
+                DeleteObject(font_body);
+                return ans;
+            }
+            if PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    DestroyWindow(hwnd);
+                    DeleteObject(font_title);
+                    DeleteObject(font_body);
+                    return false;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            } else {
+                MsgWaitForMultipleObjectsEx(0, ptr::null(), 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+    }
 }
 
 fn is_secret_filename(path: &Path) -> bool {
