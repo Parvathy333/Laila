@@ -1,59 +1,130 @@
-# Laila — Lightweight Native Rust/Win32 AI Desktop Companion
+<p align="center">
+  <img src="assets/laila-banner.svg" alt="Laila — Tiny Native Rust/Win32 AI Desktop Companion" width="100%" />
+</p>
 
-**Laila** is a tiny, zero-dependency (pure `std` + Win32 FFI) personal AI desktop companion for Windows 11. Built specifically to stay ultra-light on low-RAM laptops (tested on Intel Core i3-1215U, 8 GB single-channel RAM, 120% DPI scaling) — **no Electron, no Chromium, no WebView2, no local LLM, and no background polling**.
+<p align="center">
+  <strong>A featherweight, zero-dependency AI desktop companion for Windows 11.</strong><br/>
+  Pure Rust <code>std</code> + Win32 FFI · Built for 8 GB laptops · Zero Electron, zero Chromium, zero WebView2.
+</p>
 
-## Performance (measured on Windows 11 x64, 120% DPI)
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Platform: Windows 11 x64" />
+  <img src="https://img.shields.io/badge/Language-Rust%20(MSVC)-000000?style=flat-square&logo=rust&logoColor=white" alt="Language: Rust MSVC" />
+  <img src="https://img.shields.io/badge/Binary-543.5%20KB-38BDF8?style=flat-square" alt="Binary: 543.5 KB" />
+  <img src="https://img.shields.io/badge/Crates-0%20External-10B981?style=flat-square" alt="0 External Crates" />
+  <img src="https://img.shields.io/badge/Idle%20RAM-~22%20MB-6366F1?style=flat-square" alt="Idle RAM ~22 MB" />
+  <img src="https://img.shields.io/badge/Idle%20CPU-0.00%25-22C55E?style=flat-square" alt="Idle CPU 0.00%" />
+</p>
+
+---
+
+## ✨ Why Laila?
+
+Most desktop AI companions ship an entire browser engine inside a window, eating 300–800 MB of RAM just to sit in the corner. **Laila** does the exact opposite. She lives directly on your Windows desktop as a tiny **543.5 KB native executable** written in pure Rust `std` + Win32 FFI, staying completely out of the way of your IDE, browser, and compiler.
+
+> **No Electron · No Chromium · No WebView2 · No local LLM · No background polling · No continuous screen monitoring**
 
 | Metric | Measured Value |
 | :--- | :--- |
-| Release executable (`target/release/laila.exe`) | **~456 KB** |
+| Release executable (`target/release/laila.exe`) | **543.5 KB** |
 | Idle Working Set (RAM) | **~21.9 MB** (`4.5 MB` private) |
 | Idle CPU (6 s window) | **0.00%** |
 | External Cargo crates | **0** |
+| Tested hardware | Intel Core i3-1215U · 8 GB single-channel RAM · Windows 11 @ 120% DPI |
 
-## Current Features
+---
 
-- **Transparent layered Win32 overlay** (`WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) with per-pixel alpha click-through via `UpdateLayeredWindow` and `PerMonitorV2` DPI scaling.
-- **Bottom-corner anchoring** (`BottomLeft`, `BottomRight`) — Laila patrols smoothly along the taskbar with cubic ease-in-out momentum, directional facing, and smooth cursor-tracking eyes.
-- **3D vinyl-toy chibi avatar & embedded app icon** — analytical 3D spherical shading (`fill_ellipse_3d`), framing bob hair, side bow, mood eyebrows, blush, sparkles, and a zero-dependency `build.rs` that embeds a multi-size `16/32/48/64` `.ico` icon into `laila.exe` and the system tray.
-- **Live Weather & Web Lookup (`src/web.rs`)** — zero-API-key on-demand weather (`wttr.in`) and factual lookup (DuckDuckGo Instant Answer + Wikipedia summary fallback).
-- **Windows Clock, Timer, Stopwatch & Calendar (`src/clock.rs`)** — launch native Windows 11 Clock (`ms-clock:`), run a monotonic stopwatch, trigger real Windows Notification Center toasts (`NIF_INFO`), and export reminders as `.ics` calendar events.
-- **Autonomous free-will actions** — bottom-corner strolls, stretching, exercising, singing (with floating notes), power naps, and playful **peeking** (`GetLastInputInfo` after 2.5 min idle).
-- **Floating mic button + silence auto-stop (VAD) + barge-in** — one click (or `Ctrl+Alt+Space`) opens the mic with in-place PCM auto-gain, 1.35s silence stop, 8s auto-cutoff, automatic `WAVE_MAPPER` fallback, and instant speech interruption when you click the mic mid-reply.
-- **Groq AI integration + optional Azure Neural TTS (via native WinHTTP)**
-  - Chat: `qwen/qwen3.8-27b` (warm English friend persona for Parvathy / P; understands Indian English, Malayalam & Manglish).
-  - Speech-to-text: `whisper-large-v3` with tailored Indian English, Malayalam, and balanced bilingual priming prompts.
-  - Text-to-speech: optional free-tier **Azure Neural TTS** (`ml-IN-SobhanaNeural` / `en-IN-NeerjaExpressiveNeural`), falling back cleanly to `canopylabs/orpheus-v1-english` (`autumn`) and Windows SAPI 5.
-- **DPAPI-encrypted secret store** (`src/secrets.rs`) — API keys are encrypted with Windows `CryptProtectData` to `%APPDATA%\Laila\groq.dpapi`. No plaintext keys ever touch disk.
-- **Persistent local memory & reminders** (`src/memory.rs`) — atomic UTF-8 files in `%APPDATA%\Laila\` (`memories.txt`, `tasks.txt`, `history.txt`). Supports both direct spoken/typed reminders and silent AI action tags (`[[MEM:...]]`, `[[REM:...]]`, `[[TASK:...]]`).
-- **Permission-gated Dev Assistant** (`src/dev.rs`) — native folder picker, explicit toggles for read-only file/Git access and allowlisted dev commands (`cargo check/test/build`, `git status/diff`, `npm test`), native `Yes/No` confirmation dialogs, secret-file blocking, and path-traversal protection.
+## 🐉 Meet Laila
 
-## Project Structure
+Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspired) with icy sky-blue cursor-tracking eyes, swept-back ear crests, lifted iridescent wings, and a heart-shaped tail fin — floating cleanly above your taskbar with per-pixel alpha transparency and zero focus stealing.
 
-```text
-src/
-├── main.rs       # PerMonitorV2 DPI awareness & single-instance mutex
-├── win32.rs      # Minimal Win32 FFI bindings (user32/gdi32/kernel32/shell32/advapi32/dwmapi)
-├── canvas.rs     # Premultiplied-BGRA software buffer & anti-aliased SDF primitives
-├── character.rs  # Procedural 2D character renderer, states & floating mic button
-├── bubble.rs     # Cached native GDI Segoe UI grayscale text rasterizer & speech bubble
-├── input.rs      # Floating chat input & password-masked API key box
-├── persona.rs    # Varied casual English greetings, peek lines & offline commands
-├── config.rs     # Local preferences (%APPDATA%\Laila\config.txt, atomic writes)
-├── secrets.rs    # Windows DPAPI secret encryption/decryption
-├── http.rs       # Native WinHTTP HTTPS client (JSON, GET, SSML & multipart WAV)
-├── json.rs       # Minimal JSON escape/parse helpers
-├── audio.rs      # Native WinMM mic recorder with auto-gain, adaptive RMS VAD & fallback
-├── tts.rs        # Zero-copy WinMM waveOut WAV player + resilient SAPI 5 fallback
-├── ai.rs         # Groq chat/Whisper/Orpheus + optional Azure Neural TTS & action tags
-├── clock.rs      # Native Windows Clock, stopwatch, local time & .ics reminder export
-├── web.rs        # Zero-key live weather (wttr.in) & web facts (DDG/Wikipedia)
-├── memory.rs     # Persistent memories, tasks, reminders & conversation history
-├── dev.rs        # Permission-gated folder/file/Git inspection & allowlisted commands
-└── app.rs        # Event-driven MsgWaitForMultipleObjectsEx loop, tray icon & menus
+- **Alive & expressive** — patrols between bottom corners, peeks up with just her eyes over the taskbar when you're idle, stretches, exercises, sings, **dances**, **flies**, and naps.
+- **Playful touch reactions** — hover or click to give her a **headpat** (pink heart + blush) or **tickle** her (wiggle + sparkles) with **zero AI API calls**.
+- **Drag & drop** — pick Laila up and drop her anywhere; she snaps smoothly back to the nearest bottom corner.
+- **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
+- **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp multi-size `16/32/48/64` `.ico` right into `laila.exe` and the system tray.
+
+<!-- Want to showcase a live screenshot? Drop it at assets/laila-screenshot.png and uncomment below:
+<p align="center">
+  <img src="assets/laila-screenshot.png" alt="Laila sitting on the Windows 11 desktop" width="460" />
+</p>
+-->
+
+---
+
+## 🧠 Features
+
+### 🎙️ Voice & Natural Speech
+- **One-click talking** — click the frosted mic dot beside Laila or press `Ctrl + Alt + Space`. No need to click again to stop: **adaptive RMS silence detection** stops automatically when you finish speaking (`1.8 s` silence, up to `40 s` utterance).
+- **Bluetooth & headset smart select** — prefers Bluetooth/headset microphones automatically (with a `Microphone` picker submenu).
+- **Multilingual understanding** — Google **Gemini free-tier STT** (`gemini-flash-lite-latest`, tuned for Indian English, Malayalam & Manglish) with automatic fallback to Groq `whisper-large-v3`.
+- **Expressive voice output** — Google **Gemini TTS** (`gemini-3.8-flash-lite-tts` / `Aoede`, retried once, falling back to `gemini-3.8-flash-tts` and `gemini-2.5-flash-preview-tts`), then Groq Orpheus (`autumn`), then Windows SAPI 5 — played through a chunk-aware native WinMM `waveOut` player.
+
+### 💬 AI Brain & Reliability
+- **Free-tier friendly chat** — Groq **`qwen/qwen3.8-27b`** with automatic **backup Groq API key failover** (`groq_backup.dpapi`) and friendly rate-limit messages.
+- **Adaptive replies** — quick casual replies when chatting, deeper 4–5 sentence answers when a question deserves it.
+- **Three personalities** — *Direct & Honest*, *Friendly*, or *Calm* (switchable anytime).
+- **Encrypted secret storage** — all API keys are encrypted locally using **Windows DPAPI** (`CryptProtectData`). Plaintext keys never touch disk.
+
+### 🧩 Memory, Productivity & Safe Dev Help
+- **Persistent local memory** — atomic UTF-8 files in `%APPDATA%\Laila\` (`memories.txt`, `tasks.txt`, `history.txt`) with **rolling `.bak` backups** in `%APPDATA%\Laila\backups\`.
+- **Reminders & timers** — speak or type timers (*"set a timer for 20 sec"*), hydration reminders, and break reminders with real Windows Notification Center toasts.
+- **Windows Clock & Calendar** — launch native Windows 11 Clock (`ms-clock:`), run a built-in stopwatch, and export reminders as `.ics` calendar files.
+- **Live weather & web lookup** — zero-key on-demand weather (`wttr.in`) and factual lookup (DuckDuckGo Instant Answer + Wikipedia fallback).
+- **One-shot screen vision** — explicitly ask Laila to look at your screen once, guarded by a **modern rounded Windows 11 Allow/Cancel dialog** (never continuous capture).
+- **Permission-gated Dev Assistant** — opt-in project folder picker, separate toggles for read-only file/Git inspection and allowlisted commands (`cargo`, `git`, `npm test`), secret-file blocking, and path-traversal protection.
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    U["User<br/>Voice / Text / Touch"] --> W["Win32 Layered Overlay<br/>MsgWaitForMultipleObjectsEx"]
+    W --> C["Procedural Canvas<br/>White Dragon + Bubble"]
+    W --> M["Local Fast Path<br/>Memory · Clock · Play Actions"]
+    W --> A["AI Worker Thread<br/>WinHTTP (HTTPS)"]
+    A --> G["Gemini Free Tier<br/>STT & Aoede TTS"]
+    A --> Q["Groq API<br/>Qwen Chat + Backup Key"]
+    M --> S["%APPDATA%\\Laila<br/>Atomic Files + .bak Backups"]
+    A --> D["Windows DPAPI<br/>Encrypted API Keys"]
 ```
 
-## Build & Run
+Everything stays **event-driven** — zero busy loops, zero background polling timers, and immediate audio buffer cleanup after every voice turn.
+
+---
+
+## 🖱️ Streamlined Right-Click Menu
+
+```text
+Talk to Laila (Ctrl+Alt+Space)
+Type Message (Ctrl+Alt+L)
+Look at Screen…
+──────────────────────────────
+Voice & Audio          ▸   Voice Output · Microphone · Speech Language
+Memory & Reminders     ▸   Pending Tasks · Saved Memories · Hydration · Break · Open Folder
+Clock & Dev            ▸   Windows Clock · Time · Stopwatch · .ics · Project Folder & Git
+Settings               ▸   Personality · API Keys · Autonomous Life · Startup · Clear History
+──────────────────────────────
+Hide Laila / Show Laila
+Exit
+```
+
+---
+
+## ⌨️ Shortcuts
+
+| Action | Shortcut |
+| :--- | :--- |
+| Talk by voice (auto-stops on silence) | `Ctrl + Alt + Space` or click the mic dot |
+| Type a message | `Ctrl + Alt + L` or double-click Laila |
+| Headpat / Tickle | Hover or click Laila |
+| Move corner | Drag & drop Laila |
+| Settings & tools | Right-click Laila or her system tray icon |
+
+---
+
+## 🚀 Build & Run
 
 Requires **Windows 10/11**, **Rust (MSVC toolchain)**, and the **Windows 10/11 SDK**.
 
@@ -63,24 +134,52 @@ cargo build --release --offline
 .\target\release\laila.exe
 ```
 
-### First-run setup
-1. Get a free Groq API key at https://console.groq.com/keys.
-2. Right-click Laila → **AI Brain (Groq)** → **Set Groq API Key…** (stored encrypted via Windows DPAPI).
-3. To enable the natural `autumn` voice, accept the terms for `canopylabs/orpheus-v1-english` once at:
-   https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english
+### First-Time Setup
+1. Right-click Laila → **Settings → API Keys**:
+   - Add your free **Groq API key** ([console.groq.com/keys](https://console.groq.com/keys)) for chat.
+   - *(Optional)* Add a **Backup Groq key** for automatic rate-limit failover.
+   - *(Optional, recommended)* Add a free **Gemini API key** ([aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)) for natural `Aoede` voice output and sharper Malayalam / Indian English speech recognition.
+2. *(Optional)* Toggle **Settings → Start with Windows** so Laila greets you on login.
 
-## Shortcuts
+---
 
-- **`Ctrl + Alt + L`** — Open/close text input bar
-- **`Ctrl + Alt + Space`** — Start voice capture (auto-stops on silence)
-- **Click mic button** beside Laila — Start voice capture
-- **Double-click Laila** — Open text input bar
-- **Right-click Laila or tray icon** — Settings, Personality, Microphone, Speech Language, Memory & Tasks, Dev Assistant, Startup toggle
+## 📁 Project Structure
 
-## Known Issues / Good Next Steps for Contributors
+```text
+assets/
+└── laila-banner.svg   # Vector hero banner
+src/
+├── main.rs            # PerMonitorV2 DPI awareness & single-instance mutex
+├── win32.rs           # Minimal Win32 FFI bindings
+├── canvas.rs          # Premultiplied-BGRA software buffer & anti-aliased SDF primitives
+├── character.rs       # Pearlescent white dragon renderer, states & floating mic button
+├── bubble.rs          # Frosted Windows 11 speech card & cached GDI glyph rasterizer
+├── input.rs           # Floating chat input & password-masked API key box
+├── persona.rs         # Casual greetings, peek lines & offline play commands
+├── config.rs          # Atomic local preferences (%APPDATA%\Laila\config.txt)
+├── secrets.rs         # Windows DPAPI encryption for API keys
+├── http.rs            # Native WinHTTP HTTPS client (JSON, GET & multipart WAV)
+├── json.rs            # Minimal JSON escape/parse helpers
+├── audio.rs           # Native WinMM mic recorder (BT auto-select, warm-up, adaptive VAD)
+├── tts.rs             # Chunk-aware WinMM waveOut WAV player + SAPI 5 fallback
+├── ai.rs              # Gemini TTS/STT, Groq chat/backup failover, action tags
+├── vision.rs          # Consent-gated one-shot screen capture & zero-dep PNG/base64
+├── clock.rs           # Windows Clock launch, stopwatch, time & .ics export
+├── web.rs             # Zero-key live weather (wttr.in) & web lookup (DDG/Wikipedia)
+├── memory.rs          # Persistent memories, tasks, reminders & rolling .bak backups
+├── dev.rs             # Modern consent dialog, folder picker & safe Dev Assistant
+└── app.rs             # Event-driven loop, drag-and-drop, tray icon & context menu
+```
 
-- **Malayalam voice recognition & Manglish TTS:** `whisper-large-v3` in `Auto` mode can misclassify short Malayalam clips (forcing `Speech Language -> Malayalam (ml)` helps). Orpheus `autumn` is English-trained and still sounds slightly robotic on Manglish words — adding a multilingual neural TTS provider or local pitch/prosody polish would be a great upgrade.
-- **On-demand screen vision:** Add an explicit one-shot *"Look at my screen once"* action with confirmation dialog (never continuous capture).
-- **Custom 2D sprite pack loader:** `character.rs` is cleanly separated so PNG/GIF sprite packs can replace or complement the procedural avatar.
-- **More AI providers:** Extend `Provider` in `src/ai.rs` for Gemini and OpenRouter (OpenAI-compatible).
-- **Startup polish:** Add a clean `CHANGELOG.md` and consider an optional lightweight settings dialog if right-click submenus grow larger.
+---
+
+## 🤝 Contributing
+
+Pull requests, bug fixes, and custom avatar art are always welcome! All core functionality intentionally uses **zero external Cargo crates** and native Win32 APIs to keep Laila fast and tiny.
+
+Run the test suite before submitting changes:
+
+```powershell
+cargo test --offline
+cargo build --release --offline
+```
