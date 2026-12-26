@@ -1,0 +1,292 @@
+use std::ffi::c_void;
+use std::ptr;
+
+use crate::win32::wide_null;
+
+// Minimal synchronous HTTPS client using built-in Windows WinHTTP (winhttp.dll).
+// Zero external TLS/async crates, zero idle connections, runs only on-demand on a worker thread.
+
+type HINTERNET = *mut c_void;
+
+const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
+const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+const WINHTTP_ADDREQ_FLAG_ADD: u32 = 0x2000_0000;
+const INTERNET_DEFAULT_HTTPS_PORT: u16 = 443;
+
+#[link(name = "winhttp")]
+extern "system" {
+    fn WinHttpOpen(
+        pszAgentW: *const u16,
+        dwAccessType: u32,
+        pszProxyW: *const u16,
+        pszProxyBypassW: *const u16,
+        dwFlags: u32,
+    ) -> HINTERNET;
+    fn WinHttpConnect(
+        hSession: HINTERNET,
+        pswzServerName: *const u16,
+        nServerPort: u16,
+        dwReserved: u32,
+    ) -> HINTERNET;
+    fn WinHttpOpenRequest(
+        hConnect: HINTERNET,
+        pwszVerb: *const u16,
+        pwszObjectName: *const u16,
+        pwszVersion: *const u16,
+        pwszReferrer: *const u16,
+        ppwszAcceptTypes: *const *const u16,
+        dwFlags: u32,
+    ) -> HINTERNET;
+    fn WinHttpSetTimeouts(
+        hInternet: HINTERNET,
+        nResolveTimeout: i32,
+        nConnectTimeout: i32,
+        nSendTimeout: i32,
+        nReceiveTimeout: i32,
+    ) -> i32;
+    fn WinHttpAddRequestHeaders(
+        hRequest: HINTERNET,
+        lpszHeaders: *const u16,
+        dwHeadersLength: u32,
+        dwModifiers: u32,
+    ) -> i32;
+    fn WinHttpSendRequest(
+        hRequest: HINTERNET,
+        lpszHeaders: *const u16,
+        dwHeadersLength: u32,
+        lpOptional: *mut c_void,
+        dwOptionalLength: u32,
+        dwTotalLength: u32,
+        dwContext: usize,
+    ) -> i32;
+    fn WinHttpReceiveResponse(hRequest: HINTERNET, lpReserved: *mut c_void) -> i32;
+    fn WinHttpQueryHeaders(
+        hRequest: HINTERNET,
+        dwInfoLevel: u32,
+        pwszName: *const u16,
+        lpBuffer: *mut c_void,
+        lpdwBufferLength: *mut u32,
+        lpdwIndex: *mut u32,
+    ) -> i32;
+    fn WinHttpQueryDataAvailable(hRequest: HINTERNET, lpdwNumberOfBytesAvailable: *mut u32) -> i32;
+    fn WinHttpReadData(
+        hRequest: HINTERNET,
+        lpBuffer: *mut c_void,
+        dwNumberOfBytesToRead: u32,
+        lpdwNumberOfBytesRead: *mut u32,
+    ) -> i32;
+    fn WinHttpCloseHandle(hInternet: HINTERNET) -> i32;
+}
+
+pub struct HttpResponse {
+    pub status: u32,
+    pub body: String,
+}
+
+pub fn post_json_bytes(
+    host: &str,
+    path: &str,
+    bearer: &str,
+    json_body: &str,
+) -> Result<(u32, Vec<u8>), String> {
+    post_raw_bytes(host, path, "application/json", bearer, json_body.as_bytes())
+}
+
+fn post_raw_bytes(
+    host: &str,
+    path: &str,
+    content_type: &str,
+    bearer_token: &str,
+    body: &[u8],
+) -> Result<(u32, Vec<u8>), String> {
+    unsafe {
+        let agent = wide_null("Laila/0.3");
+        let h_session = WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            ptr::null(),
+            ptr::null(),
+            0,
+        );
+        if h_session.is_null() {
+            return Err("WinHttpOpen failed".to_string());
+        }
+        let _ = WinHttpSetTimeouts(h_session, 8000, 10000, 20000, 30000);
+
+        let w_host = wide_null(host);
+        let h_conn = WinHttpConnect(h_session, w_host.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+        if h_conn.is_null() {
+            WinHttpCloseHandle(h_session);
+            return Err("WinHttpConnect failed".to_string());
+        }
+
+        let w_verb = wide_null("POST");
+        let w_path = wide_null(path);
+        let h_req = WinHttpOpenRequest(
+            h_conn,
+            w_verb.as_ptr(),
+            w_path.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        );
+        if h_req.is_null() {
+            WinHttpCloseHandle(h_conn);
+            WinHttpCloseHandle(h_session);
+            return Err("WinHttpOpenRequest failed".to_string());
+        }
+
+        let headers = format!(
+            "Content-Type: {}\r\nAuthorization: Bearer {}\r\n",
+            content_type, bearer_token
+        );
+        let w_headers = wide_null(&headers);
+        let _ = WinHttpAddRequestHeaders(
+            h_req,
+            w_headers.as_ptr(),
+            u32::MAX,
+            WINHTTP_ADDREQ_FLAG_ADD,
+        );
+
+        let sent = WinHttpSendRequest(
+            h_req,
+            ptr::null(),
+            0,
+            body.as_ptr() as *mut c_void,
+            body.len() as u32,
+            body.len() as u32,
+            0,
+        );
+        if sent == 0 {
+            WinHttpCloseHandle(h_req);
+            WinHttpCloseHandle(h_conn);
+            WinHttpCloseHandle(h_session);
+            return Err("Network request failed (check internet connection)".to_string());
+        }
+
+        if WinHttpReceiveResponse(h_req, ptr::null_mut()) == 0 {
+            WinHttpCloseHandle(h_req);
+            WinHttpCloseHandle(h_conn);
+            WinHttpCloseHandle(h_session);
+            return Err("No response from server".to_string());
+        }
+
+        let mut status: u32 = 0;
+        let mut status_len = std::mem::size_of::<u32>() as u32;
+        let _ = WinHttpQueryHeaders(
+            h_req,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            ptr::null(),
+            &mut status as *mut u32 as *mut c_void,
+            &mut status_len,
+            ptr::null_mut(),
+        );
+
+        let mut resp_bytes: Vec<u8> = Vec::new();
+        loop {
+            let mut avail: u32 = 0;
+            if WinHttpQueryDataAvailable(h_req, &mut avail) == 0 || avail == 0 {
+                break;
+            }
+            let start = resp_bytes.len();
+            resp_bytes.resize(start + avail as usize, 0);
+            let mut read: u32 = 0;
+            if WinHttpReadData(
+                h_req,
+                resp_bytes[start..].as_mut_ptr() as *mut c_void,
+                avail,
+                &mut read,
+            ) == 0
+            {
+                break;
+            }
+            resp_bytes.truncate(start + read as usize);
+        }
+
+        WinHttpCloseHandle(h_req);
+        WinHttpCloseHandle(h_conn);
+        WinHttpCloseHandle(h_session);
+
+        Ok((status, resp_bytes))
+    }
+}
+
+pub fn post_json(host: &str, path: &str, bearer: &str, json_body: &str) -> Result<HttpResponse, String> {
+    let (status, bytes) = post_raw_bytes(host, path, "application/json", bearer, json_body.as_bytes())?;
+    Ok(HttpResponse {
+        status,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    })
+}
+
+pub fn post_multipart_wav(
+    host: &str,
+    path: &str,
+    bearer: &str,
+    model: &str,
+    language: &str,
+    prompt: &str,
+    wav_bytes: &[u8],
+) -> Result<HttpResponse, String> {
+    let boundary = "----LailaVoiceBoundary7F9A2C";
+    let mut body = Vec::with_capacity(wav_bytes.len() + 768);
+
+    body.extend_from_slice(
+        format!(
+            "--{}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n",
+            boundary, model
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n",
+            boundary
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{}\r\nContent-Disposition: form-data; name=\"temperature\"\r\n\r\n0\r\n",
+            boundary
+        )
+        .as_bytes(),
+    );
+    if !language.is_empty() && language != "auto" {
+        body.extend_from_slice(
+            format!(
+                "--{}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{}\r\n",
+                boundary, language
+            )
+            .as_bytes(),
+        );
+    }
+    if !prompt.is_empty() {
+        body.extend_from_slice(
+            format!(
+                "--{}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n{}\r\n",
+                boundary, prompt
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
+            boundary
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(wav_bytes);
+    body.extend_from_slice(format!("\r\n--{}--\r\n", boundary).as_bytes());
+
+    let ct = format!("multipart/form-data; boundary={}", boundary);
+    let (status, bytes) = post_raw_bytes(host, path, &ct, bearer, &body)?;
+    Ok(HttpResponse {
+        status,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    })
+}

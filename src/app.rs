@@ -1,0 +1,2008 @@
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::ptr;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use crate::ai::{self, Message, Provider};
+use crate::audio::{self, MicRecorder, VadStatus};
+use crate::bubble::{draw_speech_bubble, TextRenderer};
+use crate::canvas::Canvas;
+use crate::character::{draw_laila, draw_mic_button, CompanionState, MicVisual, Palette};
+use crate::config::{Config, Personality};
+use crate::dev;
+use crate::input::{drain_input_events, FloatingInput, InputEvent, InputMode, HOTKEY_MIC_ID, HOTKEY_TALK_ID};
+use crate::memory::{self, LocalAction, MemoryStore};
+use crate::persona;
+use crate::secrets;
+use crate::tts::Voice;
+use crate::win32::*;
+
+const WM_TRAYICON: UINT = WM_APP + 1;
+const WM_AI_RESULT: UINT = WM_APP + 2;
+const TRAY_ID: UINT = 1;
+
+const MENU_TALK: usize = 1000;
+const MENU_MIC_TOGGLE: usize = 1009;
+const MENU_SAY_HELLO: usize = 1001;
+const MENU_WALK_IN: usize = 1002;
+const MENU_STATE_IDLE: usize = 1003;
+const MENU_STATE_REACT: usize = 1004;
+const MENU_STATE_THINK: usize = 1005;
+const MENU_STATE_SLEEP: usize = 1006;
+const MENU_TOGGLE_HIDE: usize = 1007;
+const MENU_EXIT: usize = 1008;
+const MENU_VOICE_TOGGLE: usize = 1010;
+const MENU_PERS_DIRECT: usize = 1020;
+const MENU_PERS_FRIENDLY: usize = 1021;
+const MENU_PERS_CALM: usize = 1022;
+const MENU_STARTUP_TOGGLE: usize = 1030;
+const MENU_SET_API_KEY: usize = 1040;
+const MENU_CLEAR_KEY: usize = 1041;
+const MENU_CLEAR_HISTORY: usize = 1042;
+const MENU_MIC_AUTO: usize = 1099;
+const MENU_MIC_DEV_BASE: usize = 1100;
+const MENU_LANG_AUTO: usize = 1050;
+const MENU_LANG_ML: usize = 1051;
+const MENU_LANG_EN: usize = 1052;
+const MENU_SHOW_TASKS: usize = 1060;
+const MENU_SHOW_MEMORIES: usize = 1061;
+const MENU_HYDRATION_TOGGLE: usize = 1062;
+const MENU_BREAK_TOGGLE: usize = 1063;
+const MENU_OPEN_DATA_DIR: usize = 1064;
+const MENU_AUTO_LIFE: usize = 1065;
+const MENU_STATE_STRETCH: usize = 1070;
+const MENU_STATE_EXERCISE: usize = 1071;
+const MENU_STATE_SING: usize = 1072;
+const MENU_STATE_PEEK: usize = 1073;
+const MENU_DEV_PICK_DIR: usize = 1080;
+const MENU_DEV_PERM_READ: usize = 1081;
+const MENU_DEV_PERM_CMD: usize = 1082;
+const MENU_DEV_GIT_STATUS: usize = 1083;
+const MENU_DEV_LIST_FILES: usize = 1084;
+const MENU_DEV_CLEAR_DIR: usize = 1085;
+
+const MAX_HISTORY_MSGS: usize = 12;
+
+#[derive(Clone, Copy)]
+enum PendingEvent {
+    LeftClick { x: i32, y: i32 },
+    DoubleClick { x: i32, y: i32 },
+    RightClick,
+    TrayRightClick,
+    HotkeyTalk,
+    HotkeyMic,
+    AiReady,
+    DisplayChanged,
+    DpiChanged(u32),
+    Quit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Corner {
+    BottomRight,
+    BottomLeft,
+    TopRight,
+    TopLeft,
+}
+
+impl Corner {
+    fn is_left(self) -> bool {
+        matches!(self, Corner::BottomLeft | Corner::TopLeft)
+    }
+    fn is_top(self) -> bool {
+        matches!(self, Corner::TopLeft | Corner::TopRight)
+    }
+}
+
+enum WorkerResult {
+    ChatReply {
+        user: String,
+        reply: Result<String, String>,
+        wav: Option<Vec<u8>>,
+        tts_err: Option<String>,
+    },
+    VoiceTurn {
+        transcript: Result<String, String>,
+        reply: Option<Result<String, String>>,
+        wav: Option<Vec<u8>>,
+        tts_err: Option<String>,
+    },
+    TtsAudio {
+        wav: Option<Vec<u8>>,
+    },
+    Spontaneous {
+        text: String,
+        wav: Option<Vec<u8>>,
+        tts_err: Option<String>,
+    },
+}
+
+thread_local! {
+    static EVENTS: RefCell<Vec<PendingEvent>> = const { RefCell::new(Vec::new()) };
+}
+
+fn push_event(ev: PendingEvent) {
+    EVENTS.with(|q| q.borrow_mut().push(ev));
+}
+
+fn drain_events() -> Vec<PendingEvent> {
+    EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => MA_NOACTIVATE,
+        WM_NCHITTEST => HTCLIENT,
+        WM_LBUTTONDOWN => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            push_event(PendingEvent::LeftClick { x, y });
+            0
+        }
+        WM_LBUTTONDBLCLK => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            push_event(PendingEvent::DoubleClick { x, y });
+            0
+        }
+        WM_RBUTTONUP => {
+            push_event(PendingEvent::RightClick);
+            0
+        }
+        WM_HOTKEY => {
+            match wparam as i32 {
+                HOTKEY_TALK_ID => push_event(PendingEvent::HotkeyTalk),
+                HOTKEY_MIC_ID => push_event(PendingEvent::HotkeyMic),
+                _ => {}
+            }
+            0
+        }
+        WM_AI_RESULT => {
+            push_event(PendingEvent::AiReady);
+            0
+        }
+        WM_TRAYICON => {
+            let ev = (lparam as u32) & 0xFFFF;
+            if ev == WM_RBUTTONUP {
+                push_event(PendingEvent::TrayRightClick);
+            } else if ev == WM_LBUTTONDOWN {
+                push_event(PendingEvent::HotkeyTalk);
+            }
+            0
+        }
+        WM_DISPLAYCHANGE => {
+            push_event(PendingEvent::DisplayChanged);
+            0
+        }
+        WM_DPICHANGED => {
+            let dpi = (wparam & 0xFFFF) as u32;
+            push_event(PendingEvent::DpiChanged(dpi));
+            0
+        }
+        WM_CLOSE | WM_DESTROY => {
+            push_event(PendingEvent::Quit);
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+pub struct LailaApp {
+    hwnd: HWND,
+    mem_dc: HDC,
+    dib: HBITMAP,
+    old_dib: HGDIOBJ,
+    dib_bits: *mut u8,
+    win_w: u32,
+    win_h: u32,
+    pos_x: i32,
+    pos_y: i32,
+    target_x: i32,
+    start_x: i32,
+    work_area: RECT,
+    scale: f32,
+    canvas: Canvas,
+    text_renderer: TextRenderer,
+    palette: Palette,
+    tray_icon: HICON,
+    tray_added: bool,
+    hotkey_talk_ok: bool,
+    hotkey_mic_ok: bool,
+
+    config: Config,
+    provider: Provider,
+    memory: MemoryStore,
+    history: Vec<Message>,
+    mic: MicRecorder,
+    ai_busy: bool,
+    ai_tx: Sender<WorkerResult>,
+    ai_rx: Receiver<WorkerResult>,
+
+    voice: Voice,
+    input: FloatingInput,
+
+    hidden: bool,
+    state: CompanionState,
+    state_started: Instant,
+    state_until: Option<Instant>,
+    bubble_text: Option<String>,
+    bubble_until: Option<Instant>,
+
+    blink_active: bool,
+    next_blink: Instant,
+    blink_end: Instant,
+    corner: Corner,
+    target_y: i32,
+    start_y: i32,
+    next_auto_action: Instant,
+    next_spontaneous_chat: Instant,
+    peeked_this_idle: bool,
+    walk_duration_secs: f32,
+    rng_state: u64,
+
+    dirty: bool,
+    running: bool,
+}
+
+impl LailaApp {
+    pub fn new() -> Result<Self, &'static str> {
+        let config = Config::load();
+        let memory = MemoryStore::load();
+        let loaded_history: Vec<Message> = memory
+            .history
+            .iter()
+            .map(|(r, c)| Message {
+                role: if r == "assistant" { "assistant" } else { "user" },
+                content: c.clone(),
+            })
+            .collect();
+        let (ai_tx, ai_rx) = mpsc::channel();
+
+        unsafe {
+            let hinst = GetModuleHandleW(ptr::null());
+            let class_name = wide_null("LailaOverlayWindow");
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as UINT,
+                style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+                lpfnWndProc: Some(wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinst,
+                hIcon: ptr::null_mut(),
+                hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
+                hbrBackground: ptr::null_mut(),
+                lpszMenuName: ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+                hIconSm: ptr::null_mut(),
+            };
+            RegisterClassExW(&wc);
+
+            let title = wide_null("Laila");
+            let work = primary_work_area();
+            let sys_dpi = GetDpiForSystem().max(96);
+            let scale = sys_dpi as f32 / 96.0;
+
+            let win_w = (324.0 * scale).round() as u32;
+            let win_h = (240.0 * scale).round() as u32;
+            let start_x = work.right + 10;
+            let pos_y = work.bottom - win_h as i32;
+
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                start_x,
+                pos_y,
+                win_w as i32,
+                win_h as i32,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                hinst,
+                ptr::null_mut(),
+            );
+            if hwnd.is_null() {
+                return Err("CreateWindowExW failed");
+            }
+
+            let win_dpi = GetDpiForWindow(hwnd).max(96);
+            let final_scale = win_dpi as f32 / 96.0;
+            let win_w = (324.0 * final_scale).round() as u32;
+            let win_h = (240.0 * final_scale).round() as u32;
+            let margin_r = (14.0 * final_scale).round() as i32;
+            let target_x = work.right - win_w as i32 - margin_r;
+            let start_x = work.right + 10;
+            let pos_y = work.bottom - win_h as i32;
+
+            let mem_dc = CreateCompatibleDC(ptr::null_mut());
+            let (dib, old_dib, dib_bits) = create_dib(mem_dc, win_w, win_h)?;
+
+            let tray_icon = create_tray_icon();
+            let tray_added = add_tray_icon(hwnd, tray_icon);
+
+            // Global hotkeys: Ctrl+Alt+L (type) and Ctrl+Alt+Space (mic toggle).
+            let hotkey_talk_ok =
+                RegisterHotKey(hwnd, HOTKEY_TALK_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, b'L' as UINT) != 0;
+            let hotkey_mic_ok =
+                RegisterHotKey(hwnd, HOTKEY_MIC_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x20) != 0;
+
+            let input = FloatingInput::new(hinst, hwnd, final_scale)?;
+
+            let now = Instant::now();
+            let app = Self {
+                hwnd,
+                mem_dc,
+                dib,
+                old_dib,
+                dib_bits,
+                win_w,
+                win_h,
+                pos_x: start_x,
+                pos_y,
+                target_x,
+                start_x,
+                work_area: work,
+                scale: final_scale,
+                canvas: Canvas::new(win_w, win_h),
+                text_renderer: TextRenderer::new(),
+                palette: Palette::default(),
+                tray_icon,
+                tray_added,
+                hotkey_talk_ok,
+                hotkey_mic_ok,
+                config,
+                provider: Provider::Groq,
+                memory,
+                history: loaded_history,
+                mic: MicRecorder::new(),
+                ai_busy: false,
+                ai_tx,
+                ai_rx,
+                voice: Voice::new(),
+                input,
+                hidden: false,
+                state: CompanionState::Walking,
+                state_started: now,
+                state_until: Some(now + Duration::from_millis(1200)),
+                bubble_text: None,
+                bubble_until: None,
+                blink_active: false,
+                next_blink: now + Duration::from_secs(7),
+                blink_end: now,
+                corner: Corner::BottomRight,
+                target_y: pos_y,
+                start_y: pos_y,
+                next_auto_action: now + Duration::from_secs(20),
+                next_spontaneous_chat: now + Duration::from_secs(600),
+                peeked_this_idle: false,
+                walk_duration_secs: 1.2,
+                rng_state: (memory::now_unix() ^ 0x9E37_79B9_7F4A_7C15).max(1),
+                dirty: true,
+                running: true,
+            };
+
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            Ok(app)
+        }
+    }
+
+    fn corner_coords(&self, c: Corner) -> (i32, i32) {
+        let pad = (10.0 * self.scale).round() as i32;
+        let x = if c.is_left() {
+            self.work_area.left + pad
+        } else {
+            self.work_area.right - self.win_w as i32 - pad
+        };
+        let y = if c.is_top() {
+            self.work_area.top + pad
+        } else {
+            self.work_area.bottom - self.win_h as i32
+        };
+        (x, y)
+    }
+
+    fn mic_circle(&self) -> (f32, f32, f32) {
+        // Compact circular mic button always tucked neatly beside Laila on the inner side.
+        let r = 11.5 * self.scale;
+        let cx = if self.corner.is_left() {
+            102.0 * self.scale
+        } else {
+            self.win_w as f32 - 102.0 * self.scale
+        };
+        let cy = if self.corner.is_top() {
+            76.0 * self.scale
+        } else {
+            self.win_h as f32 - 22.0 * self.scale
+        };
+        (cx, cy, r)
+    }
+
+    fn hit_mic(&self, x: i32, y: i32) -> bool {
+        let (cx, cy, r) = self.mic_circle();
+        let dx = x as f32 - cx;
+        let dy = y as f32 - cy;
+        (dx * dx + dy * dy) <= (r + 7.0 * self.scale).powi(2)
+    }
+
+    fn recreate_surface_for_dpi(&mut self, dpi: u32) {
+        self.scale = dpi.max(96) as f32 / 96.0;
+        self.work_area = primary_work_area();
+        let new_w = (324.0 * self.scale).round() as u32;
+        let new_h = (240.0 * self.scale).round() as u32;
+        if new_w != self.win_w || new_h != self.win_h {
+            unsafe {
+                SelectObject(self.mem_dc, self.old_dib);
+                DeleteObject(self.dib);
+                if let Ok((dib, old_dib, bits)) = create_dib(self.mem_dc, new_w, new_h) {
+                    self.dib = dib;
+                    self.old_dib = old_dib;
+                    self.dib_bits = bits;
+                    self.win_w = new_w;
+                    self.win_h = new_h;
+                    self.canvas = Canvas::new(new_w, new_h);
+                }
+            }
+        }
+        let margin_r = (14.0 * self.scale).round() as i32;
+        self.target_x = self.work_area.right - self.win_w as i32 - margin_r;
+        self.pos_x = self.target_x;
+        self.pos_y = self.work_area.bottom - self.win_h as i32;
+        self.dirty = true;
+    }
+
+    fn say(&mut self, text: &str, secs: f32) {
+        let now = Instant::now();
+        self.bubble_text = Some(text.to_string());
+        self.bubble_until = Some(now + Duration::from_secs_f32(secs));
+        self.state = CompanionState::Talking;
+        self.state_started = now;
+        self.state_until = Some(now + Duration::from_secs_f32(secs.min(3.0)));
+        if self.config.voice_enabled {
+            if let Some(api_key) = secrets::load_key(self.provider.key_name()) {
+                // Speak via natural Groq Orpheus neural voice (autumn) on a background thread.
+                let tx = self.ai_tx.clone();
+                let hwnd_val = self.hwnd as isize;
+                let provider = self.provider;
+                let spoken = text.to_string();
+                std::thread::spawn(move || {
+                    let wav = ai::synthesize_speech_wav(provider, &api_key, &spoken).ok();
+                    let _ = tx.send(WorkerResult::TtsAudio { wav });
+                    unsafe {
+                        PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                    }
+                });
+            } else {
+                self.voice.speak(text);
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn show_input(&mut self, mode: InputMode) {
+        if self.hidden {
+            self.hidden = false;
+            unsafe {
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+            self.dirty = true;
+        }
+        if self.input.is_visible() && self.input.mode() == mode {
+            self.input.hide();
+            return;
+        }
+        let anchor_right = self.pos_x + self.win_w as i32;
+        let anchor_bottom = self.pos_y + (self.win_h as i32) - (142.0 * self.scale).round() as i32;
+        self.input.show_near(anchor_right, anchor_bottom, self.scale, mode);
+    }
+
+    fn start_walk_in(&mut self) {
+        let now = Instant::now();
+        self.hidden = false;
+        self.start_x = self.work_area.right + 10;
+        self.pos_x = self.start_x;
+        self.state = CompanionState::Walking;
+        self.state_started = now;
+        self.state_until = Some(now + Duration::from_millis(1200));
+        self.bubble_text = None;
+        self.bubble_until = None;
+        unsafe {
+            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.dirty = true;
+    }
+
+    fn toggle_mic(&mut self) {
+        if self.ai_busy {
+            return;
+        }
+        if self.mic.is_recording() {
+            // Stop & transcribe via Groq Whisper + reply via Groq Chat
+            let Some(wav) = self.mic.stop_to_wav() else {
+                self.say("Didn't catch that — try holding a bit longer.", 3.5);
+                return;
+            };
+            let Some(api_key) = secrets::load_key(self.provider.key_name()) else {
+                self.say("Save your Groq API key first (right-click → Set Groq API Key).", 5.5);
+                self.show_input(InputMode::ApiKey);
+                return;
+            };
+
+            self.ai_busy = true;
+            let now = Instant::now();
+            self.state = CompanionState::Thinking;
+            self.state_started = now;
+            self.state_until = None;
+            self.bubble_text = Some("Thinking…".to_string());
+            self.bubble_until = None;
+            self.dirty = true;
+
+            let tx = self.ai_tx.clone();
+            let hwnd_val = self.hwnd as isize;
+            let provider = self.provider;
+            let model = self.config.groq_model.clone();
+            let personality = self.config.personality;
+            let history = self.history.clone();
+            let want_tts = self.config.voice_enabled;
+            let speech_lang = self.config.speech_lang.clone();
+            let mem_ctx = self.memory.build_ai_context();
+
+            std::thread::spawn(move || {
+                let transcript = ai::transcribe_wav(provider, &api_key, &speech_lang, &wav);
+                let reply = match &transcript {
+                    Ok(text) if !text.trim().is_empty() => {
+                        Some(ai::chat(provider, &api_key, &model, personality, &mem_ctx, &history, text))
+                    }
+                    _ => None,
+                };
+                let (wav_out, tts_err) = if want_tts {
+                    if let Some(Ok(ref ai_text)) = reply {
+                        match ai::synthesize_speech_wav(provider, &api_key, ai_text) {
+                            Ok(w) => (Some(w), None),
+                            Err(e) => (None, Some(e)),
+                        }
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    (None, None)
+                };
+                let _ = tx.send(WorkerResult::VoiceTurn {
+                    transcript,
+                    reply,
+                    wav: wav_out,
+                    tts_err,
+                });
+                unsafe {
+                    PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                }
+            });
+        } else {
+            if !secrets::has_key(self.provider.key_name()) {
+                self.say("Save your Groq API key first — paste it in the box.", 5.0);
+                self.show_input(InputMode::ApiKey);
+                return;
+            }
+            let (dev_id, dev_name) = audio::resolve_device(&self.config.mic_device);
+            match self.mic.start(dev_id) {
+                Ok(()) => {
+                    let now = Instant::now();
+                    self.state = CompanionState::Reacting;
+                    self.state_started = now;
+                    self.state_until = None;
+                    let short = if dev_name.to_ascii_lowercase().contains("buds") || dev_name.to_ascii_lowercase().contains("headset") {
+                        "Listening (Bluetooth)…"
+                    } else {
+                        "Listening…"
+                    };
+                    self.bubble_text = Some(short.to_string());
+                    self.bubble_until = None;
+                    self.dirty = true;
+                }
+                Err(msg) => {
+                    self.say(msg, 4.5);
+                }
+            }
+        }
+    }
+
+    fn run_dev_git_status(&mut self) {
+        if self.config.project_dir.is_empty() {
+            self.say("Choose a project folder first (right-click -> Dev Assistant).", 5.0);
+            return;
+        }
+        if !self.config.perm_read {
+            self.say("Enable 'Permission: Read Files & Git' first.", 4.5);
+            return;
+        }
+        match dev::git_status_summary(&self.config.project_dir) {
+            Ok(out) => self.say(&truncate_chars(&out.replace('\n', " | "), 170), 7.5),
+            Err(e) => self.say(&truncate_chars(&e, 140), 6.0),
+        }
+    }
+
+    fn run_dev_list_files(&mut self) {
+        if self.config.project_dir.is_empty() {
+            self.say("Choose a project folder first (right-click -> Dev Assistant).", 5.0);
+            return;
+        }
+        if !self.config.perm_read {
+            self.say("Enable 'Permission: Read Files & Git' first.", 4.5);
+            return;
+        }
+        match dev::list_project_structure(&self.config.project_dir) {
+            Ok(out) => self.say(&truncate_chars(&out, 170), 7.5),
+            Err(e) => self.say(&truncate_chars(&e, 140), 6.0),
+        }
+    }
+
+    fn try_dev_command(&mut self, text: &str) -> bool {
+        let low = text.trim().to_ascii_lowercase();
+        if low.contains("git status") {
+            self.run_dev_git_status();
+            return true;
+        }
+        if low.contains("project files") || low.contains("project structure") || low.contains("list files") {
+            self.run_dev_list_files();
+            return true;
+        }
+        if low.starts_with("read ") || low.starts_with("review ") {
+            if self.config.project_dir.is_empty() || !self.config.perm_read {
+                self.say("Choose a project folder and enable Read permission first.", 5.0);
+                return true;
+            }
+            let rel = text.split_once(' ').map(|x| x.1.trim()).unwrap_or("");
+            match dev::read_project_file_safe(&self.config.project_dir, rel) {
+                Ok((path, snippet)) => {
+                    let consent = dev::confirm_action(
+                        self.hwnd,
+                        "Laila — Confirm sending file to Groq",
+                        &format!(
+                            "Send up to 3500 chars of this file to Groq for review?\n\n{}",
+                            path.display()
+                        ),
+                    );
+                    if !consent {
+                        self.say("Okay, I didn't send that file.", 3.5);
+                        return true;
+                    }
+                    let prompt = format!(
+                        "Review this file ({}) honestly and concisely in 2 short sentences:\n{}",
+                        rel, snippet
+                    );
+                    self.apply_user_message(&prompt);
+                }
+                Err(e) => self.say(&truncate_chars(&e, 140), 5.5),
+            }
+            return true;
+        }
+        if let Some((prog, args)) = dev::resolve_allowed_command(&low) {
+            if self.config.project_dir.is_empty() || !self.config.perm_cmd {
+                self.say("Choose a project folder and enable Command permission first.", 5.0);
+                return true;
+            }
+            let cmd_str = format!("{} {}", prog, args.join(" "));
+            let consent = dev::confirm_action(
+                self.hwnd,
+                "Laila — Confirm Command",
+                &format!("Run this command?\n\n{}\n\nFolder:\n{}", cmd_str, self.config.project_dir),
+            );
+            if !consent {
+                self.say("Cancelled command.", 3.0);
+                return true;
+            }
+            let cwd = std::path::Path::new(&self.config.project_dir);
+            match dev::run_captured(cwd, prog, &args) {
+                Ok(out) => self.say(&truncate_chars(&out.replace('\n', " | "), 170), 8.0),
+                Err(e) => self.say(&truncate_chars(&e.replace('\n', " | "), 170), 8.0),
+            }
+            return true;
+        }
+        false
+    }
+
+    fn apply_user_message(&mut self, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+
+        // Fast instant offline commands (zero API call needed!)
+        let is_local_cmd = matches!(
+            lower.as_str(),
+            "direct" | "friendly" | "calm" | "voice on" | "voice off" | "mute" | "unmute"
+                | "sleep" | "nap" | "wake" | "wake up" | "think" | "walk" | "walk in"
+        ) || lower.contains("be direct")
+            || lower.contains("be friendly")
+            || lower.contains("be calm")
+            || lower.contains("go to sleep");
+
+        if is_local_cmd {
+            let reply = persona::respond(trimmed, self.config.personality);
+            if let Some(p) = reply.set_personality {
+                self.config.personality = p;
+                self.config.save();
+            }
+            if let Some(v) = reply.set_voice {
+                self.config.voice_enabled = v;
+                self.config.save();
+                if !v {
+                    self.voice.stop();
+                }
+            }
+            if reply.walk_in {
+                self.start_walk_in();
+                return;
+            }
+            let now = Instant::now();
+            self.bubble_text = Some(reply.text.clone());
+            self.bubble_until = Some(now + Duration::from_secs_f32(reply.duration_secs));
+            self.state = reply.state;
+            self.state_started = now;
+            self.state_until = match reply.state {
+                CompanionState::Sleeping | CompanionState::Thinking | CompanionState::Idle => None,
+                _ => Some(now + Duration::from_secs_f32(reply.duration_secs.min(3.0))),
+            };
+            if self.config.voice_enabled {
+                self.voice.speak(&reply.text);
+            }
+            self.dirty = true;
+            return;
+        }
+
+        // Fast local memory & reminder actions (persisted immediately, zero API cost!).
+        if self.try_dev_command(trimmed) {
+            return;
+        }
+        if let Some(action) = memory::parse_local_action(trimmed) {
+            match action {
+                LocalAction::Remember { category, text } => {
+                    self.memory.add_memory(category, &text);
+                    self.say(&format!("Got it, I'll remember: {}", truncate_chars(&text, 90)), 5.0);
+                }
+                LocalAction::RemindIn { text, delay_secs } => {
+                    let due = memory::now_unix() + delay_secs;
+                    self.memory.add_reminder(&text, due, 0);
+                    let label = if delay_secs >= 3600 {
+                        format!("{}h", delay_secs / 3600)
+                    } else if delay_secs >= 60 {
+                        format!("{}m", delay_secs / 60)
+                    } else {
+                        format!("{}s", delay_secs)
+                    };
+                    self.say(&format!("Reminder set for {}: {}.", label, truncate_chars(&text, 80)), 5.0);
+                }
+                LocalAction::AddTask(text) => {
+                    self.memory.add_reminder(&text, 0, 0);
+                    self.say(&format!("Added task: {}.", truncate_chars(&text, 85)), 4.5);
+                }
+                LocalAction::ListTasks => {
+                    let msg = self.memory.pending_summary();
+                    self.say(&msg, 6.5);
+                }
+                LocalAction::ListMemories => {
+                    let msg = self.memory.memories_summary();
+                    self.say(&msg, 6.5);
+                }
+                LocalAction::CompleteTask(query) => {
+                    if let Some(done_txt) = self.memory.mark_done_matching(&query) {
+                        self.say(&format!("Marked done: {}.", truncate_chars(&done_txt, 80)), 4.5);
+                    } else {
+                        self.say("Couldn't find a matching pending task.", 4.0);
+                    }
+                }
+            }
+            return;
+        }
+
+        // Send to Groq AI on a one-shot background thread.
+        let Some(api_key) = secrets::load_key(self.provider.key_name()) else {
+            self.say("Save your Groq API key first — paste it in the box.", 5.0);
+            self.show_input(InputMode::ApiKey);
+            return;
+        };
+
+        self.ai_busy = true;
+        let now = Instant::now();
+        self.state = CompanionState::Thinking;
+        self.state_started = now;
+        self.state_until = None;
+        self.bubble_text = Some("Thinking…".to_string());
+        self.bubble_until = None;
+        self.dirty = true;
+
+        let tx = self.ai_tx.clone();
+        let hwnd_val = self.hwnd as isize;
+        let provider = self.provider;
+        let model = self.config.groq_model.clone();
+        let personality = self.config.personality;
+        let history = self.history.clone();
+        let mem_ctx = self.memory.build_ai_context();
+        let user_msg = trimmed.to_string();
+        let want_tts = self.config.voice_enabled;
+
+        std::thread::spawn(move || {
+            let reply = ai::chat(provider, &api_key, &model, personality, &mem_ctx, &history, &user_msg);
+            let (wav_out, tts_err) = if want_tts {
+                if let Ok(ref ai_text) = reply {
+                    match ai::synthesize_speech_wav(provider, &api_key, ai_text) {
+                        Ok(w) => (Some(w), None),
+                        Err(e) => (None, Some(e)),
+                    }
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
+            let _ = tx.send(WorkerResult::ChatReply {
+                user: user_msg,
+                reply,
+                wav: wav_out,
+                tts_err,
+            });
+            unsafe {
+                PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+            }
+        });
+    }
+
+    fn push_history(&mut self, user: String, assistant: String) {
+        self.memory.push_turn(&user, &assistant);
+        self.history.push(Message { role: "user", content: user });
+        self.history.push(Message { role: "assistant", content: assistant });
+        if self.history.len() > MAX_HISTORY_MSGS {
+            let extra = self.history.len() - MAX_HISTORY_MSGS;
+            self.history.drain(0..extra);
+        }
+    }
+
+    fn say_with_audio(&mut self, text: &str, secs: f32, wav: Option<Vec<u8>>, _tts_err: Option<String>) {
+        let now = Instant::now();
+        self.bubble_text = Some(text.to_string());
+        self.bubble_until = Some(now + Duration::from_secs_f32(secs));
+        self.state = CompanionState::Talking;
+        self.state_started = now;
+        self.state_until = Some(now + Duration::from_secs_f32(secs.min(3.5)));
+        if let Some(w) = wav {
+            self.voice.play_wav_async(w);
+        } else if self.config.voice_enabled {
+            // Never go silently mute if Orpheus hits a transient rate limit / error.
+            self.voice.speak(text);
+        }
+        self.dirty = true;
+    }
+
+    fn rand_u32(&mut self) -> u32 {
+        // Tiny xorshift64 PRNG (zero external crates).
+        let mut x = self.rng_state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng_state = x;
+        (x >> 32) as u32
+    }
+
+    fn apply_ai_tags(&mut self, raw: &str) -> String {
+        let parsed = ai::extract_action_tags(raw);
+        for (cat, txt) in parsed.memories {
+            self.memory.add_memory(&cat, &txt);
+        }
+        for (secs, txt) in parsed.reminders {
+            self.memory.add_reminder(&txt, memory::now_unix() + secs, 0);
+        }
+        for t in parsed.tasks {
+            self.memory.add_reminder(&t, 0, 0);
+        }
+        parsed.clean_text
+    }
+
+    fn trigger_autonomous_action(&mut self, now: Instant) {
+        let roll = self.rand_u32() % 10;
+        let next_wait = 22 + (self.rand_u32() % 24) as u64;
+        self.next_auto_action = now + Duration::from_secs(next_wait);
+
+        match roll {
+            0..=2 => {
+                // Move briskly to one of the other 4 REAL CORNERS (never rests in the center!).
+                let candidates = [
+                    Corner::BottomRight,
+                    Corner::BottomLeft,
+                    Corner::TopRight,
+                    Corner::TopLeft,
+                ];
+                let idx = (self.rand_u32() as usize) % candidates.len();
+                let dest_corner = candidates[idx];
+                if dest_corner != self.corner {
+                    let (dx, dy) = self.corner_coords(dest_corner);
+                    self.start_x = self.pos_x;
+                    self.start_y = self.pos_y;
+                    self.target_x = dx;
+                    self.target_y = dy;
+                    self.corner = dest_corner;
+                    let dist = ((dx - self.start_x) as f32).hypot((dy - self.start_y) as f32);
+                    self.walk_duration_secs = (dist / 420.0).clamp(1.0, 3.8);
+                    self.state = CompanionState::Walking;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
+                    self.dirty = true;
+                }
+            }
+            3..=4 => {
+                self.state = CompanionState::Stretching;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(3800));
+                self.dirty = true;
+            }
+            5..=6 => {
+                self.state = CompanionState::Exercising;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(3600));
+                self.dirty = true;
+            }
+            7..=8 => {
+                self.state = CompanionState::Singing;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(4200));
+                self.dirty = true;
+            }
+            _ => {
+                self.state = CompanionState::Sleeping;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(6500));
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn trigger_spontaneous_chat(&mut self, now: Instant) {
+        let next_gap = 600 + (self.rand_u32() % 480) as u64; // every 10..18 minutes (not nagging!)
+        self.next_spontaneous_chat = now + Duration::from_secs(next_gap);
+
+        let Some(api_key) = secrets::load_key(self.provider.key_name()) else {
+            return;
+        };
+        let st = local_time();
+        let (hr12, ampm) = match st.wHour {
+            0 => (12, "AM"),
+            1..=11 => (st.wHour, "AM"),
+            12 => (12, "PM"),
+            _ => (st.wHour - 12, "PM"),
+        };
+        let time_label = format!("{}:{:02} {}", hr12, st.wMinute, ampm);
+
+        self.ai_busy = true;
+        let tx = self.ai_tx.clone();
+        let hwnd_val = self.hwnd as isize;
+        let provider = self.provider;
+        let model = self.config.groq_model.clone();
+        let personality = self.config.personality;
+        let mem_ctx = self.memory.build_ai_context();
+        let want_tts = self.config.voice_enabled;
+
+        std::thread::spawn(move || {
+            if let Ok(text) = ai::proactive_line(provider, &api_key, &model, personality, &mem_ctx, &time_label) {
+                if !text.trim().is_empty() {
+                    let (wav_out, tts_err) = if want_tts {
+                        match ai::synthesize_speech_wav(provider, &api_key, &text) {
+                            Ok(w) => (Some(w), None),
+                            Err(e) => (None, Some(e)),
+                        }
+                    } else {
+                        (None, None)
+                    };
+                    let _ = tx.send(WorkerResult::Spontaneous {
+                        text,
+                        wav: wav_out,
+                        tts_err,
+                    });
+                    unsafe {
+                        PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                    }
+                    return;
+                }
+            }
+            let _ = tx.send(WorkerResult::TtsAudio { wav: None });
+            unsafe {
+                PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+            }
+        });
+    }
+
+    fn drain_ai_results(&mut self) {
+        while let Ok(res) = self.ai_rx.try_recv() {
+            self.ai_busy = false;
+            match res {
+                WorkerResult::TtsAudio { wav } => {
+                    if let Some(w) = wav {
+                        self.voice.play_wav_async(w);
+                    }
+                }
+                WorkerResult::Spontaneous { text, wav, tts_err } => {
+                    let dur = (5.0 + (text.len() as f32 / 24.0)).clamp(5.0, 12.0);
+                    self.say_with_audio(&text, dur, wav, tts_err);
+                }
+                WorkerResult::ChatReply { user, reply, wav, tts_err } => match reply {
+                    Ok(raw_text) => {
+                        let text = self.apply_ai_tags(&raw_text);
+                        self.push_history(user, text.clone());
+                        let dur = (4.8 + (text.len() as f32 / 24.0)).clamp(4.8, 15.0);
+                        self.say_with_audio(&text, dur, wav, tts_err);
+                    }
+                    Err(e) => {
+                        self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
+                    }
+                },
+                WorkerResult::VoiceTurn { transcript, reply, wav, tts_err } => match (transcript, reply) {
+                    (Ok(user_text), maybe_reply) => {
+                        if user_text.trim().is_empty() {
+                            self.say("I didn't hear any speech — try speaking a little closer to the mic.", 4.5);
+                            continue;
+                        }
+                        // Execute local memory/reminder commands even when spoken by voice!
+                        if let Some(action) = memory::parse_local_action(&user_text) {
+                            match action {
+                                LocalAction::Remember { category, text } => {
+                                    self.memory.add_memory(category, &text);
+                                    self.say(&format!("Saved to memory: {}", truncate_chars(&text, 90)), 5.0);
+                                }
+                                LocalAction::RemindIn { text, delay_secs } => {
+                                    self.memory.add_reminder(&text, memory::now_unix() + delay_secs, 0);
+                                    let label = if delay_secs >= 3600 {
+                                        format!("{}h", delay_secs / 3600)
+                                    } else if delay_secs >= 60 {
+                                        format!("{}m", delay_secs / 60)
+                                    } else {
+                                        format!("{}s", delay_secs)
+                                    };
+                                    self.say(&format!("Reminder set for {}: {}.", label, truncate_chars(&text, 80)), 5.0);
+                                }
+                                LocalAction::AddTask(text) => {
+                                    self.memory.add_reminder(&text, 0, 0);
+                                    self.say(&format!("Added task: {}.", truncate_chars(&text, 85)), 4.5);
+                                }
+                                LocalAction::ListTasks => {
+                                    let msg = self.memory.pending_summary();
+                                    self.say(&msg, 6.5);
+                                }
+                                LocalAction::ListMemories => {
+                                    let msg = self.memory.memories_summary();
+                                    self.say(&msg, 6.5);
+                                }
+                                LocalAction::CompleteTask(query) => {
+                                    if let Some(done_txt) = self.memory.mark_done_matching(&query) {
+                                        self.say(&format!("Marked done: {}.", truncate_chars(&done_txt, 80)), 4.5);
+                                    } else {
+                                        self.say("Couldn't find a matching pending task.", 4.0);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        match maybe_reply {
+                            Some(Ok(raw_ai)) => {
+                                let ai_text = self.apply_ai_tags(&raw_ai);
+                                self.push_history(user_text, ai_text.clone());
+                                let dur = (4.8 + (ai_text.len() as f32 / 24.0)).clamp(4.8, 15.0);
+                                self.say_with_audio(&ai_text, dur, wav, tts_err);
+                            }
+                            Some(Err(e)) => {
+                                self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
+                            }
+                            None => {
+                                self.say("Didn't catch that — try again.", 4.0);
+                            }
+                        }
+                    }
+                    (Err(e), _) => {
+                        self.say(&format!("Mic/Whisper error: {}", truncate_chars(&e, 100)), 6.5);
+                    }
+                },
+            }
+        }
+    }
+
+    fn show_context_menu(&mut self) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            let append = |m: HMENU, id: usize, label: &str, checked: bool| {
+                let w = wide_null(label);
+                let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+                AppendMenuW(m, flags, id, w.as_ptr());
+            };
+
+            append(menu, MENU_MIC_TOGGLE, "Talk by Voice (Ctrl+Alt+Space)", self.mic.is_recording());
+            append(menu, MENU_TALK, "Type to Laila (Ctrl+Alt+L)", false);
+            append(menu, MENU_SAY_HELLO, "Say Hello", false);
+            append(menu, MENU_WALK_IN, "Walk In Again", false);
+            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+
+            // Personality submenu
+            let pers_menu = CreatePopupMenu();
+            if !pers_menu.is_null() {
+                append(
+                    pers_menu,
+                    MENU_PERS_DIRECT,
+                    Personality::Direct.label(),
+                    self.config.personality == Personality::Direct,
+                );
+                append(
+                    pers_menu,
+                    MENU_PERS_FRIENDLY,
+                    Personality::Friendly.label(),
+                    self.config.personality == Personality::Friendly,
+                );
+                append(
+                    pers_menu,
+                    MENU_PERS_CALM,
+                    Personality::Calm.label(),
+                    self.config.personality == Personality::Calm,
+                );
+                let w_sub = wide_null("Personality");
+                AppendMenuW(menu, MF_POPUP, pers_menu as usize, w_sub.as_ptr());
+            }
+
+            append(menu, MENU_VOICE_TOGGLE, "Voice Output (Orpheus Natural)", self.config.voice_enabled);
+
+            // Microphone selector submenu
+            let mic_devs = audio::list_devices();
+            let mic_menu = CreatePopupMenu();
+            if !mic_menu.is_null() {
+                let is_auto = self.config.mic_device.eq_ignore_ascii_case("auto");
+                append(mic_menu, MENU_MIC_AUTO, "Auto (prefer Bluetooth/Headset)", is_auto);
+                for (i, (_, name)) in mic_devs.iter().enumerate() {
+                    let active = !is_auto
+                        && name.to_ascii_lowercase().contains(&self.config.mic_device.to_ascii_lowercase());
+                    append(mic_menu, MENU_MIC_DEV_BASE + i, name, active);
+                }
+                let w_sub = wide_null("Microphone");
+                AppendMenuW(menu, MF_POPUP, mic_menu as usize, w_sub.as_ptr());
+            }
+
+            // Speech language submenu (Auto / Malayalam / English)
+            let lang_menu = CreatePopupMenu();
+            if !lang_menu.is_null() {
+                append(lang_menu, MENU_LANG_AUTO, "Auto Detect (English / Malayalam)", self.config.speech_lang == "auto");
+                append(lang_menu, MENU_LANG_ML, "Malayalam (ml)", self.config.speech_lang == "ml");
+                append(lang_menu, MENU_LANG_EN, "English (en)", self.config.speech_lang == "en");
+                let w_sub = wide_null("Speech Language");
+                AppendMenuW(menu, MF_POPUP, lang_menu as usize, w_sub.as_ptr());
+            }
+
+            // AI / Key submenu
+            let ai_menu = CreatePopupMenu();
+            if !ai_menu.is_null() {
+                let has = secrets::has_key(self.provider.key_name());
+                let label = if has {
+                    "Update Groq API Key… (saved)"
+                } else {
+                    "Set Groq API Key…"
+                };
+                append(ai_menu, MENU_SET_API_KEY, label, has);
+                append(ai_menu, MENU_CLEAR_HISTORY, "Clear Chat History", false);
+                if has {
+                    append(ai_menu, MENU_CLEAR_KEY, "Remove Saved API Key", false);
+                }
+                let w_sub = wide_null("AI Brain (Groq)");
+                AppendMenuW(menu, MF_POPUP, ai_menu as usize, w_sub.as_ptr());
+            }
+
+            // Memory & Tasks submenu
+            let mem_menu = CreatePopupMenu();
+            if !mem_menu.is_null() {
+                append(mem_menu, MENU_SHOW_TASKS, "Show Pending Tasks", false);
+                append(mem_menu, MENU_SHOW_MEMORIES, "Show Saved Memories", false);
+                AppendMenuW(mem_menu, MF_SEPARATOR, 0, ptr::null());
+                append(mem_menu, MENU_HYDRATION_TOGGLE, "Hydration Reminder (60 min)", self.config.hydration_mins > 0);
+                append(mem_menu, MENU_BREAK_TOGGLE, "Break Reminder (50 min)", self.config.break_mins > 0);
+                AppendMenuW(mem_menu, MF_SEPARATOR, 0, ptr::null());
+                append(mem_menu, MENU_OPEN_DATA_DIR, "Open Memory Folder", false);
+                let w_sub = wide_null("Memory & Tasks");
+                AppendMenuW(menu, MF_POPUP, mem_menu as usize, w_sub.as_ptr());
+            }
+
+            // Dev Assistant (Safe / Permission-Gated) submenu
+            let dev_menu = CreatePopupMenu();
+            if !dev_menu.is_null() {
+                let has_dir = !self.config.project_dir.is_empty();
+                let dir_label = if has_dir {
+                    "Change Project Folder…"
+                } else {
+                    "Choose Project Folder…"
+                };
+                append(dev_menu, MENU_DEV_PICK_DIR, dir_label, has_dir);
+                append(dev_menu, MENU_DEV_PERM_READ, "Permission: Read Files & Git", self.config.perm_read);
+                append(dev_menu, MENU_DEV_PERM_CMD, "Permission: Run Approved Commands", self.config.perm_cmd);
+                AppendMenuW(dev_menu, MF_SEPARATOR, 0, ptr::null());
+                append(dev_menu, MENU_DEV_GIT_STATUS, "Check Git Status", false);
+                append(dev_menu, MENU_DEV_LIST_FILES, "Show Project Structure", false);
+                if has_dir {
+                    AppendMenuW(dev_menu, MF_SEPARATOR, 0, ptr::null());
+                    append(dev_menu, MENU_DEV_CLEAR_DIR, "Remove Project Folder", false);
+                }
+                let w_sub = wide_null("Dev Assistant (Safe)");
+                AppendMenuW(menu, MF_POPUP, dev_menu as usize, w_sub.as_ptr());
+            }
+
+            // Set State submenu
+            let sub = CreatePopupMenu();
+            if !sub.is_null() {
+                append(sub, MENU_STATE_IDLE, "Idle", self.state == CompanionState::Idle);
+                append(sub, MENU_STATE_REACT, "React", self.state == CompanionState::Reacting);
+                append(sub, MENU_STATE_STRETCH, "Stretch", self.state == CompanionState::Stretching);
+                append(sub, MENU_STATE_EXERCISE, "Exercise", self.state == CompanionState::Exercising);
+                append(sub, MENU_STATE_SING, "Sing", self.state == CompanionState::Singing);
+                append(sub, MENU_STATE_PEEK, "Peek", self.state == CompanionState::Peeking);
+                append(sub, MENU_STATE_THINK, "Think", self.state == CompanionState::Thinking);
+                append(sub, MENU_STATE_SLEEP, "Sleep", self.state == CompanionState::Sleeping);
+                let w_sub = wide_null("Set State");
+                AppendMenuW(menu, MF_POPUP, sub as usize, w_sub.as_ptr());
+            }
+
+            append(menu, MENU_AUTO_LIFE, "Autonomous Life (Walk / Play)", self.config.auto_life);
+
+            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+            append(menu, MENU_STARTUP_TOGGLE, "Start with Windows", is_startup_enabled());
+            append(menu, MENU_TOGGLE_HIDE, if self.hidden { "Show Laila" } else { "Hide Laila" }, false);
+            AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+            append(menu, MENU_EXIT, "Exit", false);
+
+            let mut pt = POINT::default();
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(self.hwnd);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                ptr::null(),
+            ) as usize;
+            DestroyMenu(menu);
+
+            let now = Instant::now();
+            match cmd {
+                MENU_MIC_TOGGLE => self.toggle_mic(),
+                MENU_TALK => self.show_input(InputMode::Chat),
+                MENU_SAY_HELLO => {
+                    let seed = self.rand_u32();
+                    self.say(persona::greeting_varied(self.config.personality, seed), 4.5);
+                }
+                MENU_WALK_IN => self.start_walk_in(),
+                MENU_SET_API_KEY => self.show_input(InputMode::ApiKey),
+                MENU_CLEAR_KEY => {
+                    secrets::delete_key(self.provider.key_name());
+                    self.say("Removed your saved Groq API key.", 3.8);
+                }
+                MENU_CLEAR_HISTORY => {
+                    self.history.clear();
+                    self.memory.clear_history();
+                    self.say("Cleared chat history.", 3.0);
+                }
+                MENU_SHOW_TASKS => {
+                    let msg = self.memory.pending_summary();
+                    self.say(&msg, 6.5);
+                }
+                MENU_SHOW_MEMORIES => {
+                    let msg = self.memory.memories_summary();
+                    self.say(&msg, 6.5);
+                }
+                MENU_HYDRATION_TOGGLE => {
+                    if self.config.hydration_mins > 0 {
+                        self.config.hydration_mins = 0;
+                        self.memory.reminders.retain(|r| !(r.repeat_secs > 0 && r.text.to_ascii_lowercase().contains("water")));
+                        self.memory.save_reminders();
+                        self.say("Hydration reminder turned off.", 3.5);
+                    } else {
+                        self.config.hydration_mins = 60;
+                        self.memory.add_reminder("Time to drink some water!", memory::now_unix() + 3600, 3600);
+                        self.say("Hydration reminder on (every 60 minutes).", 4.0);
+                    }
+                    self.config.save();
+                }
+                MENU_BREAK_TOGGLE => {
+                    if self.config.break_mins > 0 {
+                        self.config.break_mins = 0;
+                        self.memory.reminders.retain(|r| !(r.repeat_secs > 0 && r.text.to_ascii_lowercase().contains("break")));
+                        self.memory.save_reminders();
+                        self.say("Break reminder turned off.", 3.5);
+                    } else {
+                        self.config.break_mins = 50;
+                        self.memory.add_reminder("Quick break — stretch and rest your eyes.", memory::now_unix() + 3000, 3000);
+                        self.say("Break reminder on (every 50 minutes).", 4.0);
+                    }
+                    self.config.save();
+                }
+                MENU_DEV_PICK_DIR => {
+                    if let Some(dir) = dev::pick_project_folder(self.hwnd) {
+                        self.config.project_dir = dir.clone();
+                        self.config.save();
+                        self.say(&format!("Approved project folder: {}", truncate_chars(&dir, 75)), 5.0);
+                    }
+                }
+                MENU_DEV_PERM_READ => {
+                    self.config.perm_read = !self.config.perm_read;
+                    self.config.save();
+                    let msg = if self.config.perm_read {
+                        "Read-only file & Git permission turned ON."
+                    } else {
+                        "Read-only file & Git permission turned OFF."
+                    };
+                    self.say(msg, 4.0);
+                }
+                MENU_DEV_PERM_CMD => {
+                    self.config.perm_cmd = !self.config.perm_cmd;
+                    self.config.save();
+                    let msg = if self.config.perm_cmd {
+                        "Approved command permission ON (I'll still ask Yes/No every time)."
+                    } else {
+                        "Command permission turned OFF."
+                    };
+                    self.say(msg, 4.5);
+                }
+                MENU_DEV_GIT_STATUS => self.run_dev_git_status(),
+                MENU_DEV_LIST_FILES => self.run_dev_list_files(),
+                MENU_DEV_CLEAR_DIR => {
+                    self.config.project_dir.clear();
+                    self.config.perm_read = false;
+                    self.config.perm_cmd = false;
+                    self.config.save();
+                    self.say("Cleared approved project folder and dev permissions.", 4.0);
+                }
+                MENU_OPEN_DATA_DIR => {
+                    if let Some(dir) = memory::data_dir() {
+                        let _ = std::fs::create_dir_all(&dir);
+                        open_folder(&dir);
+                    }
+                }
+                MENU_PERS_DIRECT => {
+                    self.config.personality = Personality::Direct;
+                    self.config.save();
+                    self.say("Personality set to Direct & Honest.", 3.8);
+                }
+                MENU_PERS_FRIENDLY => {
+                    self.config.personality = Personality::Friendly;
+                    self.config.save();
+                    self.say("Personality set to Friendly!", 3.8);
+                }
+                MENU_PERS_CALM => {
+                    self.config.personality = Personality::Calm;
+                    self.config.save();
+                    self.say("Personality set to Calm.", 3.8);
+                }
+                MENU_VOICE_TOGGLE => {
+                    self.config.voice_enabled = !self.config.voice_enabled;
+                    self.config.save();
+                    if self.config.voice_enabled {
+                        self.say("Voice output is on.", 3.5);
+                    } else {
+                        self.voice.stop();
+                        self.say("Voice output is off.", 3.0);
+                    }
+                }
+                MENU_STARTUP_TOGGLE => {
+                    let target = !is_startup_enabled();
+                    if set_startup_enabled(target) {
+                        let msg = if target {
+                            "Laila will start with Windows."
+                        } else {
+                            "Removed Laila from Windows startup."
+                        };
+                        self.say(msg, 3.8);
+                    }
+                }
+                MENU_STATE_IDLE => {
+                    self.state = CompanionState::Idle;
+                    self.state_until = None;
+                    self.bubble_text = None;
+                    self.bubble_until = None;
+                    self.dirty = true;
+                }
+                MENU_STATE_REACT => {
+                    self.state = CompanionState::Reacting;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_millis(1800));
+                    self.bubble_text = Some("Hey! Need a hand?".to_string());
+                    self.bubble_until = Some(now + Duration::from_secs(3));
+                    self.dirty = true;
+                }
+                MENU_STATE_THINK => {
+                    self.state = CompanionState::Thinking;
+                    self.state_started = now;
+                    self.state_until = None;
+                    self.dirty = true;
+                }
+                MENU_AUTO_LIFE => {
+                    self.config.auto_life = !self.config.auto_life;
+                    self.config.save();
+                    if self.config.auto_life {
+                        self.next_auto_action = now + Duration::from_secs(6);
+                        self.say("Yay! I'll wander and stretch when I'm bored.", 3.8);
+                    } else {
+                        self.say("Okay, I'll stay put in my corner.", 3.5);
+                    }
+                }
+                MENU_STATE_STRETCH => {
+                    self.state = CompanionState::Stretching;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_millis(4000));
+                    self.dirty = true;
+                }
+                MENU_STATE_EXERCISE => {
+                    self.state = CompanionState::Exercising;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_millis(4000));
+                    self.dirty = true;
+                }
+                MENU_STATE_SING => {
+                    self.state = CompanionState::Singing;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_millis(4500));
+                    self.dirty = true;
+                }
+                MENU_STATE_PEEK => {
+                    let line = persona::peek_line(self.rand_u32());
+                    self.say(line, 5.2);
+                    self.state = CompanionState::Peeking;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_millis(5200));
+                    self.dirty = true;
+                }
+                MENU_STATE_SLEEP => {
+                    self.state = CompanionState::Sleeping;
+                    self.state_started = now;
+                    self.state_until = None;
+                    self.bubble_text = None;
+                    self.bubble_until = None;
+                    self.dirty = true;
+                }
+                MENU_TOGGLE_HIDE => {
+                    self.hidden = !self.hidden;
+                    if self.hidden {
+                        self.input.hide();
+                    }
+                    ShowWindow(self.hwnd, if self.hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+                    if !self.hidden {
+                        self.dirty = true;
+                    }
+                }
+                MENU_LANG_AUTO => {
+                    self.config.speech_lang = "auto".to_string();
+                    self.config.save();
+                    self.say("Speech language set to Auto Detect.", 3.5);
+                }
+                MENU_LANG_ML => {
+                    self.config.speech_lang = "ml".to_string();
+                    self.config.save();
+                    self.say("Speech language set to Malayalam. Go ahead!", 4.0);
+                }
+                MENU_LANG_EN => {
+                    self.config.speech_lang = "en".to_string();
+                    self.config.save();
+                    self.say("Speech language set to English.", 3.5);
+                }
+                MENU_MIC_AUTO => {
+                    self.config.mic_device = "auto".to_string();
+                    self.config.save();
+                    let (_, name) = audio::resolve_device("auto");
+                    self.say(&format!("Mic set to Auto ({}).", name), 4.0);
+                }
+                id if id >= MENU_MIC_DEV_BASE && id < MENU_MIC_DEV_BASE + mic_devs.len() => {
+                    let name = mic_devs[id - MENU_MIC_DEV_BASE].1.clone();
+                    self.config.mic_device = name.clone();
+                    self.config.save();
+                    self.say(&format!("Mic set to {}.", name), 4.0);
+                }
+                MENU_EXIT => {
+                    self.running = false;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn handle_events(&mut self) {
+        for ev in drain_events() {
+            match ev {
+                PendingEvent::LeftClick { x, y } => {
+                    if self.hit_mic(x, y) {
+                        self.toggle_mic();
+                    } else {
+                        if self.hidden {
+                            self.hidden = false;
+                            unsafe {
+                                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                            }
+                        }
+                        if !self.mic.is_recording() && !self.ai_busy {
+                            let seed = self.rand_u32();
+                            self.say(persona::greeting_varied(self.config.personality, seed), 4.0);
+                        }
+                    }
+                }
+                PendingEvent::DoubleClick { x, y } => {
+                    if !self.hit_mic(x, y) {
+                        self.show_input(InputMode::Chat);
+                    }
+                }
+                PendingEvent::HotkeyTalk => {
+                    self.show_input(InputMode::Chat);
+                }
+                PendingEvent::HotkeyMic => {
+                    self.toggle_mic();
+                }
+                PendingEvent::AiReady => {
+                    self.drain_ai_results();
+                }
+                PendingEvent::RightClick | PendingEvent::TrayRightClick => {
+                    self.show_context_menu();
+                }
+                PendingEvent::DisplayChanged => {
+                    let dpi = unsafe { GetDpiForWindow(self.hwnd).max(96) };
+                    self.recreate_surface_for_dpi(dpi);
+                }
+                PendingEvent::DpiChanged(dpi) => {
+                    self.recreate_surface_for_dpi(dpi);
+                }
+                PendingEvent::Quit => {
+                    self.running = false;
+                }
+            }
+        }
+
+        for ie in drain_input_events() {
+            match ie {
+                InputEvent::SubmitChat(text) => {
+                    self.input.hide();
+                    self.apply_user_message(&text);
+                }
+                InputEvent::SubmitApiKey(key) => {
+                    self.input.hide();
+                    if key.trim().is_empty() {
+                        continue;
+                    }
+                    match secrets::save_key(self.provider.key_name(), &key) {
+                        Ok(()) => {
+                            self.say(
+                                "Groq key saved securely with Windows DPAPI! Click the mic or press Ctrl+Alt+L.",
+                                5.5,
+                            );
+                        }
+                        Err(e) => {
+                            self.say(&format!("Could not save key: {}", e), 5.0);
+                        }
+                    }
+                }
+                InputEvent::Dismiss => {
+                    self.input.hide();
+                }
+            }
+        }
+    }
+
+    fn render(&mut self, now: Instant) {
+        if self.hidden {
+            return;
+        }
+        let t = now.duration_since(self.state_started).as_secs_f32();
+        self.canvas.clear();
+
+        // Floating mic button directly beside Laila.
+        let (mx, my, mr) = self.mic_circle();
+        let mic_vis = if self.mic.is_recording() {
+            MicVisual::Recording
+        } else if self.ai_busy {
+            MicVisual::Busy
+        } else {
+            MicVisual::Idle
+        };
+        draw_mic_button(&mut self.canvas, mx, my, mr, mic_vis, t, self.mic.live_level);
+
+        let char_scale = self.scale * self.config.scale_factor;
+        let char_cx = if self.corner.is_left() {
+            52.0 * self.scale
+        } else {
+            self.win_w as f32 - 52.0 * self.scale
+        };
+        let char_foot_y = if self.corner.is_top() {
+            106.0 * self.scale
+        } else {
+            self.win_h as f32 - 4.0 * self.scale
+        };
+
+        draw_laila(
+            &mut self.canvas,
+            char_cx,
+            char_foot_y,
+            char_scale,
+            self.state,
+            t,
+            self.blink_active,
+            &self.palette,
+        );
+
+        if let Some(ref text) = self.bubble_text {
+            let anchor_x = if self.corner.is_left() {
+                char_cx + 12.0 * self.scale
+            } else {
+                char_cx - 12.0 * self.scale
+            };
+            let below = self.corner.is_top();
+            let anchor_y = if below {
+                char_foot_y + 4.0 * self.scale
+            } else {
+                char_foot_y - 72.0 * char_scale
+            };
+            draw_speech_bubble(
+                &mut self.canvas,
+                &self.text_renderer,
+                text,
+                anchor_x,
+                anchor_y,
+                self.scale * 1.05,
+                below,
+            );
+        }
+
+        unsafe {
+            let len = (self.win_w * self.win_h * 4) as usize;
+            ptr::copy_nonoverlapping(self.canvas.data.as_ptr(), self.dib_bits, len);
+            let dst = POINT { x: self.pos_x, y: self.pos_y };
+            let sz = SIZE { cx: self.win_w as LONG, cy: self.win_h as LONG };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA,
+            };
+            UpdateLayeredWindow(
+                self.hwnd,
+                ptr::null_mut(),
+                &dst,
+                &sz,
+                self.mem_dc,
+                &src,
+                0,
+                &blend,
+                ULW_ALPHA,
+            );
+            SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        self.dirty = false;
+    }
+
+    pub fn run(&mut self) {
+        self.render(Instant::now());
+
+        while self.running {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_QUIT {
+                        self.running = false;
+                        break;
+                    }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            if !self.running {
+                break;
+            }
+
+            self.handle_events();
+            if !self.running {
+                break;
+            }
+
+            let now = Instant::now();
+
+            // Fire any due reminders (event-driven, zero polling!).
+            if !self.mic.is_recording() && !self.ai_busy {
+                let due = self.memory.collect_due(memory::now_unix());
+                if let Some(first) = due.first() {
+                    self.say(&format!("Reminder: {}", first), 7.5);
+                }
+            }
+
+            // Auto-stop recording when you pause speaking (no second click needed!).
+            if self.mic.is_recording() {
+                match self.mic.poll_vad(now) {
+                    VadStatus::SpeechEnded => {
+                        self.toggle_mic();
+                    }
+                    VadStatus::NoSpeechTimeout => {
+                        self.mic.cancel();
+                        self.say("No voice detected — check your mic or click to try again.", 4.5);
+                    }
+                    VadStatus::KeepRecording => {}
+                }
+            }
+
+            if self.state == CompanionState::Walking {
+                let elapsed = now.duration_since(self.state_started).as_secs_f32();
+                let dur = self.walk_duration_secs.max(0.5);
+                let frac = (elapsed / dur).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - frac).powi(3);
+                self.pos_x = self.start_x + ((self.target_x - self.start_x) as f32 * eased).round() as i32;
+                self.pos_y = self.start_y + ((self.target_y - self.start_y) as f32 * eased).round() as i32;
+                self.dirty = true;
+                if frac >= 1.0 {
+                    self.pos_x = self.target_x;
+                    self.pos_y = self.target_y;
+                    if self.walk_duration_secs <= 1.25 && self.start_x > self.work_area.right {
+                        if secrets::has_key(self.provider.key_name()) {
+                            let seed = self.rand_u32();
+                            self.say(persona::greeting_varied(self.config.personality, seed), 4.5);
+                        } else {
+                            self.say("Hi, I'm Laila! Click the mic or right-click to add your Groq key.", 6.0);
+                        }
+                    } else {
+                        self.state = CompanionState::Idle;
+                        self.state_until = None;
+                        self.dirty = true;
+                    }
+                }
+            }
+
+            // Free-will autonomous actions (corners-only moves, peeking on idle, stretching, exercising, singing).
+            if self.config.auto_life
+                && !self.hidden
+                && !self.mic.is_recording()
+                && !self.ai_busy
+                && !self.input.is_visible()
+                && self.state == CompanionState::Idle
+                && self.bubble_text.is_none()
+            {
+                let idle_secs = system_idle_secs();
+                if idle_secs < 10 {
+                    self.peeked_this_idle = false;
+                }
+                if idle_secs >= 150 && !self.peeked_this_idle {
+                    // Playful "olinhu nokkunnu" peek once per idle stretch!
+                    self.peeked_this_idle = true;
+                    let line = persona::peek_line(self.rand_u32());
+                    self.say(line, 5.5);
+                    self.state = CompanionState::Peeking;
+                    self.state_started = now;
+                    self.state_until = Some(now + Duration::from_millis(5500));
+                    self.dirty = true;
+                } else if now >= self.next_spontaneous_chat {
+                    self.trigger_spontaneous_chat(now);
+                } else if now >= self.next_auto_action {
+                    self.trigger_autonomous_action(now);
+                }
+            }
+
+            if let Some(until) = self.state_until {
+                if now >= until && self.state != CompanionState::Walking {
+                    self.state = CompanionState::Idle;
+                    self.state_until = None;
+                    self.dirty = true;
+                }
+            }
+
+            if let Some(until) = self.bubble_until {
+                if now >= until {
+                    self.bubble_text = None;
+                    self.bubble_until = None;
+                    self.dirty = true;
+                }
+            }
+
+            if self.state == CompanionState::Idle && !self.hidden && !self.mic.is_recording() && !self.ai_busy {
+                if self.blink_active && now >= self.blink_end {
+                    self.blink_active = false;
+                    self.next_blink = now + Duration::from_secs(7);
+                    self.dirty = true;
+                } else if !self.blink_active && now >= self.next_blink {
+                    self.blink_active = true;
+                    self.blink_end = now + Duration::from_millis(140);
+                    self.dirty = true;
+                }
+            } else if self.blink_active {
+                self.blink_active = false;
+            }
+
+            let animating = self.mic.is_recording()
+                || self.ai_busy
+                || matches!(
+                    self.state,
+                    CompanionState::Walking
+                        | CompanionState::Talking
+                        | CompanionState::Reacting
+                        | CompanionState::Thinking
+                        | CompanionState::Sleeping
+                        | CompanionState::Stretching
+                        | CompanionState::Exercising
+                        | CompanionState::Singing
+                        | CompanionState::Peeking
+                );
+            if self.dirty || (animating && !self.hidden) {
+                self.render(now);
+            }
+
+            let timeout_ms: DWORD = if self.hidden {
+                INFINITE
+            } else {
+                let mut wait = if self.mic.is_recording() {
+                    Duration::from_millis(65)
+                } else if self.ai_busy {
+                    Duration::from_millis(140)
+                } else {
+                    match self.state {
+                        CompanionState::Walking => Duration::from_millis(33),
+                        CompanionState::Talking | CompanionState::Reacting | CompanionState::Stretching | CompanionState::Exercising | CompanionState::Singing | CompanionState::Peeking => Duration::from_millis(50),
+                        CompanionState::Thinking | CompanionState::Sleeping => Duration::from_millis(180),
+                        CompanionState::Idle => {
+                            let mut w = if self.blink_active {
+                                self.blink_end.saturating_duration_since(now)
+                            } else {
+                                self.next_blink.saturating_duration_since(now)
+                            };
+                            if self.config.auto_life {
+                                w = w.min(self.next_auto_action.saturating_duration_since(now));
+                            }
+                            w
+                        }
+                    }
+                };
+                if let Some(u) = self.bubble_until {
+                    wait = wait.min(u.saturating_duration_since(now));
+                }
+                if let Some(u) = self.state_until {
+                    wait = wait.min(u.saturating_duration_since(now));
+                }
+                if let Some(rem_secs) = self.memory.secs_until_next(memory::now_unix()) {
+                    wait = wait.min(Duration::from_secs(rem_secs.max(1)));
+                }
+                wait.as_millis().max(1) as DWORD
+            };
+
+            unsafe {
+                MsgWaitForMultipleObjectsEx(0, ptr::null(), timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+    }
+}
+
+impl Drop for LailaApp {
+    fn drop(&mut self) {
+        unsafe {
+            if self.hotkey_talk_ok {
+                UnregisterHotKey(self.hwnd, HOTKEY_TALK_ID);
+            }
+            if self.hotkey_mic_ok {
+                UnregisterHotKey(self.hwnd, HOTKEY_MIC_ID);
+            }
+            if self.tray_added {
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+                nid.hWnd = self.hwnd;
+                nid.uID = TRAY_ID;
+                Shell_NotifyIconW(NIM_DELETE, &mut nid);
+            }
+            if !self.tray_icon.is_null() {
+                DestroyIcon(self.tray_icon);
+            }
+            SelectObject(self.mem_dc, self.old_dib);
+            DeleteObject(self.dib);
+            DeleteDC(self.mem_dc);
+            if !self.hwnd.is_null() {
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}…", out)
+    } else {
+        out
+    }
+}
+
+unsafe fn create_dib(mem_dc: HDC, w: u32, h: u32) -> Result<(HBITMAP, HGDIOBJ, *mut u8), &'static str> {
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as DWORD,
+            biWidth: w as LONG,
+            biHeight: -(h as LONG),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [0],
+    };
+    let mut bits: *mut c_void = ptr::null_mut();
+    let dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+    if dib.is_null() || bits.is_null() {
+        return Err("CreateDIBSection failed");
+    }
+    let old = SelectObject(mem_dc, dib);
+    Ok((dib, old, bits as *mut u8))
+}
+
+unsafe fn create_tray_icon() -> HICON {
+    let size: u32 = 16;
+    let mut c = Canvas::new(size, size);
+    c.fill_circle(8.0, 8.0, 7.2, crate::canvas::Color::rgb(126, 118, 214));
+    c.fill_circle(8.0, 8.0, 5.2, crate::canvas::Color::rgb(252, 250, 255));
+    c.fill_circle(6.2, 7.8, 1.1, crate::canvas::Color::rgb(42, 46, 62));
+    c.fill_circle(9.8, 7.8, 1.1, crate::canvas::Color::rgb(42, 46, 62));
+    c.fill_circle(8.0, 10.3, 1.2, crate::canvas::Color::rgb(96, 182, 196));
+
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as DWORD,
+            biWidth: size as LONG,
+            biHeight: -(size as LONG),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [0],
+    };
+    let mut bits: *mut c_void = ptr::null_mut();
+    let dc = CreateCompatibleDC(ptr::null_mut());
+    let color_bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+    if !color_bmp.is_null() && !bits.is_null() {
+        ptr::copy_nonoverlapping(c.data.as_ptr(), bits as *mut u8, (size * size * 4) as usize);
+    }
+    let mask_bytes = vec![0u8; (size * 2) as usize];
+    let mask_bmp = CreateBitmap(size as i32, size as i32, 1, 1, mask_bytes.as_ptr() as *const c_void);
+    let info = ICONINFO {
+        fIcon: 1,
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: mask_bmp,
+        hbmColor: color_bmp,
+    };
+    let icon = CreateIconIndirect(&info);
+    DeleteObject(color_bmp);
+    DeleteObject(mask_bmp);
+    DeleteDC(dc);
+    icon
+}
+
+unsafe fn add_tray_icon(hwnd: HWND, icon: HICON) -> bool {
+    let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+    nid.hWnd = hwnd;
+    nid.uID = TRAY_ID;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = icon;
+    let tip = wide_null("Laila — AI Companion");
+    let n = tip.len().min(nid.szTip.len());
+    nid.szTip[..n].copy_from_slice(&tip[..n]);
+    Shell_NotifyIconW(NIM_ADD, &mut nid) != 0
+}

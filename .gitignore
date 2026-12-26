@@ -1,0 +1,21 @@
+# Rust build artifacts
+/target/
+
+# Secrets & local user data (stored under %APPDATA%\Laila at runtime)
+*.dpapi
+*.pem
+*.key
+.env
+.env.*
+config.txt
+memories.txt
+tasks.txt
+history.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log

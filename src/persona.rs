@@ -1,0 +1,137 @@
+use crate::character::CompanionState;
+use crate::config::Personality;
+
+/// Outcome of processing a local user message (offline, zero API calls).
+pub struct Reply {
+    pub text: String,
+    pub state: CompanionState,
+    pub duration_secs: f32,
+    pub set_personality: Option<Personality>,
+    pub set_voice: Option<bool>,
+    pub walk_in: bool,
+}
+
+impl Reply {
+    fn simple(text: impl Into<String>, state: CompanionState, duration_secs: f32) -> Self {
+        Self {
+            text: text.into(),
+            state,
+            duration_secs,
+            set_personality: None,
+            set_voice: None,
+            walk_in: false,
+        }
+    }
+}
+
+/// Rotated casual greetings so Laila never repeats the same stiff intro every time.
+pub fn greeting_varied(p: Personality, seed: u32) -> &'static str {
+    const DIRECT: &[&str] = &[
+        "Yo P, what's the scene today?",
+        "Back again. Anything fun happening?",
+        "Hey P, hope you're actually drinking water.",
+        "Oh look who's awake. What are we breaking today?",
+        "Present! No boring stuff please.",
+        "Enthaa vishesham, P?",
+    ];
+    const FRIENDLY: &[&str] = &[
+        "Hey P! Missed your corner.",
+        "Yo yo, Laila is in the house!",
+        "Enthaa P, all good?",
+        "Heeey! Ready to chill or get stuff done?",
+        "Knock knock, I'm back!",
+        "Adipoli, we're online again!",
+    ];
+    const CALM: &[&str] = &[
+        "Hey P. Nice and quiet today.",
+        "I'm around whenever you feel like talking.",
+        "Settling back into my corner.",
+        "Seri, ready for a chill day.",
+        "Hey there, take it easy today.",
+    ];
+    let list = match p {
+        Personality::Direct => DIRECT,
+        Personality::Friendly => FRIENDLY,
+        Personality::Calm => CALM,
+    };
+    list[(seed as usize) % list.len()]
+}
+
+/// Playful lines when Laila peeks in after your screen sits idle for a while.
+pub fn peek_line(seed: u32) -> &'static str {
+    const PEEKS: &[&str] = &[
+        "Psst, P... enthada sambhavam? Gone AFK?",
+        "Hey... why is the screen so quiet?",
+        "Just peeking! Urangiyo?",
+        "Knock knock! Still alive over there?",
+        "Oho, staring at nothing again huh?",
+        "P, enthaa scene? Taking a break?",
+        "Sneaking a peek... looks chill in here!",
+    ];
+    PEEKS[(seed as usize) % PEEKS.len()]
+}
+
+pub fn respond(raw: &str, personality: Personality) -> Reply {
+    let input = raw.trim();
+    let lower = input.to_ascii_lowercase();
+
+    if lower.is_empty() {
+        return Reply::simple(greeting_varied(personality, 1), CompanionState::Reacting, 4.0);
+    }
+
+    if lower.contains("be direct") || lower == "direct" || lower.contains("honest mode") {
+        let mut r = Reply::simple(
+            "Done, direct mode. Zero sugarcoating from now on.",
+            CompanionState::Reacting,
+            4.2,
+        );
+        r.set_personality = Some(Personality::Direct);
+        return r;
+    }
+    if lower.contains("be friendly") || lower == "friendly" {
+        let mut r = Reply::simple(
+            "Sweet, friendly mode on! Let's vibe.",
+            CompanionState::Reacting,
+            4.2,
+        );
+        r.set_personality = Some(Personality::Friendly);
+        return r;
+    }
+    if lower.contains("be calm") || lower == "calm" {
+        let mut r = Reply::simple(
+            "Calm mode. Chill and quiet.",
+            CompanionState::Idle,
+            4.0,
+        );
+        r.set_personality = Some(Personality::Calm);
+        return r;
+    }
+
+    if lower.contains("voice on") || lower == "unmute" || lower == "speak" {
+        let mut r = Reply::simple("Voice is back on!", CompanionState::Talking, 3.8);
+        r.set_voice = Some(true);
+        return r;
+    }
+    if lower.contains("voice off") || lower == "mute" || lower == "be quiet" {
+        let mut r = Reply::simple("Going quiet, text bubbles only.", CompanionState::Idle, 3.8);
+        r.set_voice = Some(false);
+        return r;
+    }
+
+    if lower == "sleep" || lower.contains("go to sleep") || lower == "nap" {
+        return Reply::simple("Alright, power nap time. Wake me whenever!", CompanionState::Sleeping, 4.0);
+    }
+    if lower == "wake" || lower.contains("wake up") {
+        return Reply::simple("I'm up, I'm up!", CompanionState::Reacting, 3.5);
+    }
+    if lower == "think" || lower.contains("thinking") {
+        return Reply::simple("Hmm... thinking.", CompanionState::Thinking, 4.0);
+    }
+    if lower == "walk" || lower.contains("walk in") {
+        let mut r = Reply::simple("On my way!", CompanionState::Walking, 3.0);
+        r.walk_in = true;
+        return r;
+    }
+
+    Reply::simple(greeting_varied(personality, 0), CompanionState::Reacting, 4.0)
+}
