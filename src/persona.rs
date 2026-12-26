@@ -27,26 +27,26 @@ impl Reply {
 /// Rotated casual greetings so Laila never repeats the same stiff intro every time.
 pub fn greeting_varied(p: Personality, seed: u32) -> &'static str {
     const DIRECT: &[&str] = &[
-        "Yo P, what's the scene today?",
-        "Back again. Anything fun happening?",
-        "Hey P, hope you're actually drinking water.",
-        "Oh look who's awake. What are we breaking today?",
-        "Present! No boring stuff please.",
-        "Enthaa vishesham, P?",
+        "Hey P! What are we working on today?",
+        "Back again, P. Anything fun happening?",
+        "Hey Parvathy — hope you're actually drinking water.",
+        "Oh look who's awake. What are we building today, P?",
+        "Present and ready! Skip the boring stuff.",
+        "What's the plan today, P?",
     ];
     const FRIENDLY: &[&str] = &[
         "Hey P! Missed your corner.",
-        "Yo yo, Laila is in the house!",
-        "Enthaa P, all good?",
-        "Heeey! Ready to chill or get stuff done?",
+        "Yo Parvathy, I'm right here! What's up?",
+        "Hey you, all good today, P?",
+        "Heeey P! Ready to chill or get stuff done?",
         "Knock knock, I'm back!",
-        "Adipoli, we're online again!",
+        "Good to see you online again, Parvathy!",
     ];
     const CALM: &[&str] = &[
         "Hey P. Nice and quiet today.",
-        "I'm around whenever you feel like talking.",
+        "I'm around whenever you feel like talking, Parvathy.",
         "Settling back into my corner.",
-        "Seri, ready for a chill day.",
+        "Ready for a calm, easy day, P.",
         "Hey there, take it easy today.",
     ];
     let list = match p {
@@ -60,12 +60,12 @@ pub fn greeting_varied(p: Personality, seed: u32) -> &'static str {
 /// Playful lines when Laila peeks in after your screen sits idle for a while.
 pub fn peek_line(seed: u32) -> &'static str {
     const PEEKS: &[&str] = &[
-        "Psst, P... enthada sambhavam? Gone AFK?",
-        "Hey... why is the screen so quiet?",
-        "Just peeking! Urangiyo?",
-        "Knock knock! Still alive over there?",
-        "Oho, staring at nothing again huh?",
-        "P, enthaa scene? Taking a break?",
+        "Psst, P... gone AFK?",
+        "Hey Parvathy... why is the screen so quiet?",
+        "Just peeking! Still there, P?",
+        "Knock knock! Did you take a coffee break?",
+        "Staring at the ceiling again, huh?",
+        "Taking a little breather, P?",
         "Sneaking a peek... looks chill in here!",
     ];
     PEEKS[(seed as usize) % PEEKS.len()]

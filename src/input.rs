@@ -10,6 +10,7 @@ pub const HOTKEY_MIC_ID: i32 = 2;
 pub enum InputMode {
     Chat,
     ApiKey,
+    AzureKey,
 }
 
 thread_local! {
@@ -21,6 +22,7 @@ thread_local! {
 pub enum InputEvent {
     SubmitChat(String),
     SubmitApiKey(String),
+    SubmitAzureKey(String),
     Dismiss,
 }
 
@@ -42,6 +44,7 @@ unsafe extern "system" fn edit_subclass_proc(
             let ev = match mode {
                 InputMode::Chat => InputEvent::SubmitChat(text),
                 InputMode::ApiKey => InputEvent::SubmitApiKey(text),
+                InputMode::AzureKey => InputEvent::SubmitAzureKey(text),
             };
             INPUT_EVENTS.with(|q| q.borrow_mut().push(ev));
             return 0;
@@ -233,6 +236,11 @@ impl FloatingInput {
                 InputMode::ApiKey => {
                     SendMessageW(self.edit, EM_SETPASSWORDCHAR, '•' as WPARAM, 0);
                     let cue = wide_null("Paste Groq API key… (Enter saves encrypted)");
+                    SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
+                }
+                InputMode::AzureKey => {
+                    SendMessageW(self.edit, EM_SETPASSWORDCHAR, '•' as WPARAM, 0);
+                    let cue = wide_null("Azure key or region:key (Enter saves encrypted)");
                     SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
                 }
             }

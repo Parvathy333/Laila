@@ -9,6 +9,7 @@ use crate::audio::{self, MicRecorder, VadStatus};
 use crate::bubble::{draw_speech_bubble, TextRenderer};
 use crate::canvas::Canvas;
 use crate::character::{draw_laila, draw_mic_button, CompanionState, MicVisual, Palette};
+use crate::clock::{self, ClockAction, RealStopwatch};
 use crate::config::{Config, Personality};
 use crate::dev;
 use crate::input::{drain_input_events, FloatingInput, InputEvent, InputMode, HOTKEY_MIC_ID, HOTKEY_TALK_ID};
@@ -16,6 +17,7 @@ use crate::memory::{self, LocalAction, MemoryStore};
 use crate::persona;
 use crate::secrets;
 use crate::tts::Voice;
+use crate::web;
 use crate::win32::*;
 
 const WM_TRAYICON: UINT = WM_APP + 1;
@@ -40,6 +42,8 @@ const MENU_STARTUP_TOGGLE: usize = 1030;
 const MENU_SET_API_KEY: usize = 1040;
 const MENU_CLEAR_KEY: usize = 1041;
 const MENU_CLEAR_HISTORY: usize = 1042;
+const MENU_SET_AZURE_KEY: usize = 1043;
+const MENU_CLEAR_AZURE_KEY: usize = 1044;
 const MENU_MIC_AUTO: usize = 1099;
 const MENU_MIC_DEV_BASE: usize = 1100;
 const MENU_LANG_AUTO: usize = 1050;
@@ -61,8 +65,15 @@ const MENU_DEV_PERM_CMD: usize = 1082;
 const MENU_DEV_GIT_STATUS: usize = 1083;
 const MENU_DEV_LIST_FILES: usize = 1084;
 const MENU_DEV_CLEAR_DIR: usize = 1085;
+const MENU_CLOCK_OPEN_WIN: usize = 1090;
+const MENU_CLOCK_SHOW_TIME: usize = 1091;
+const MENU_CLOCK_SW_TOGGLE: usize = 1092;
+const MENU_CLOCK_SW_RESET: usize = 1093;
+const MENU_CLOCK_EXPORT_ICS: usize = 1094;
 
 const MAX_HISTORY_MSGS: usize = 12;
+const BASE_WIN_W: f32 = 324.0;
+const BASE_WIN_H: f32 = 240.0;
 
 #[derive(Clone, Copy)]
 enum PendingEvent {
@@ -82,16 +93,11 @@ enum PendingEvent {
 enum Corner {
     BottomRight,
     BottomLeft,
-    TopRight,
-    TopLeft,
 }
 
 impl Corner {
     fn is_left(self) -> bool {
-        matches!(self, Corner::BottomLeft | Corner::TopLeft)
-    }
-    fn is_top(self) -> bool {
-        matches!(self, Corner::TopLeft | Corner::TopRight)
+        matches!(self, Corner::BottomLeft)
     }
 }
 
@@ -207,6 +213,7 @@ pub struct LailaApp {
     text_renderer: TextRenderer,
     palette: Palette,
     tray_icon: HICON,
+    owns_tray_icon: bool,
     tray_added: bool,
     hotkey_talk_ok: bool,
     hotkey_mic_ok: bool,
@@ -222,6 +229,7 @@ pub struct LailaApp {
 
     voice: Voice,
     input: FloatingInput,
+    stopwatch: RealStopwatch,
 
     hidden: bool,
     state: CompanionState,
@@ -240,9 +248,13 @@ pub struct LailaApp {
     next_spontaneous_chat: Instant,
     peeked_this_idle: bool,
     walk_duration_secs: f32,
+    facing: f32, // -1.0 = facing left, +1.0 = facing right
+    eye_look: (f32, f32), // smoothed cursor-tracking eye offset (-1..1)
     rng_state: u64,
 
     dirty: bool,
+    topmost_assert_at: Instant,
+    tts_error_warned: bool,
     running: bool,
 }
 
@@ -262,6 +274,7 @@ impl LailaApp {
 
         unsafe {
             let hinst = GetModuleHandleW(ptr::null());
+            let app_icon = LoadIconW(hinst, 1usize as *const u16);
             let class_name = wide_null("LailaOverlayWindow");
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as UINT,
@@ -270,12 +283,12 @@ impl LailaApp {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: hinst,
-                hIcon: ptr::null_mut(),
+                hIcon: app_icon,
                 hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
                 hbrBackground: ptr::null_mut(),
                 lpszMenuName: ptr::null(),
                 lpszClassName: class_name.as_ptr(),
-                hIconSm: ptr::null_mut(),
+                hIconSm: app_icon,
             };
             RegisterClassExW(&wc);
 
@@ -284,8 +297,8 @@ impl LailaApp {
             let sys_dpi = GetDpiForSystem().max(96);
             let scale = sys_dpi as f32 / 96.0;
 
-            let win_w = (324.0 * scale).round() as u32;
-            let win_h = (240.0 * scale).round() as u32;
+            let win_w = (BASE_WIN_W * scale).round() as u32;
+            let win_h = (BASE_WIN_H * scale).round() as u32;
             let start_x = work.right + 10;
             let pos_y = work.bottom - win_h as i32;
 
@@ -309,8 +322,8 @@ impl LailaApp {
 
             let win_dpi = GetDpiForWindow(hwnd).max(96);
             let final_scale = win_dpi as f32 / 96.0;
-            let win_w = (324.0 * final_scale).round() as u32;
-            let win_h = (240.0 * final_scale).round() as u32;
+            let win_w = (BASE_WIN_W * final_scale).round() as u32;
+            let win_h = (BASE_WIN_H * final_scale).round() as u32;
             let margin_r = (14.0 * final_scale).round() as i32;
             let target_x = work.right - win_w as i32 - margin_r;
             let start_x = work.right + 10;
@@ -319,7 +332,11 @@ impl LailaApp {
             let mem_dc = CreateCompatibleDC(ptr::null_mut());
             let (dib, old_dib, dib_bits) = create_dib(mem_dc, win_w, win_h)?;
 
-            let tray_icon = create_tray_icon();
+            let (tray_icon, owns_tray_icon) = if !app_icon.is_null() {
+                (app_icon, false)
+            } else {
+                (create_tray_icon(), true)
+            };
             let tray_added = add_tray_icon(hwnd, tray_icon);
 
             // Global hotkeys: Ctrl+Alt+L (type) and Ctrl+Alt+Space (mic toggle).
@@ -349,6 +366,7 @@ impl LailaApp {
                 text_renderer: TextRenderer::new(),
                 palette: Palette::default(),
                 tray_icon,
+                owns_tray_icon,
                 tray_added,
                 hotkey_talk_ok,
                 hotkey_mic_ok,
@@ -362,6 +380,7 @@ impl LailaApp {
                 ai_rx,
                 voice: Voice::new(),
                 input,
+                stopwatch: RealStopwatch::new(),
                 hidden: false,
                 state: CompanionState::Walking,
                 state_started: now,
@@ -378,8 +397,12 @@ impl LailaApp {
                 next_spontaneous_chat: now + Duration::from_secs(600),
                 peeked_this_idle: false,
                 walk_duration_secs: 1.2,
+                facing: -1.0, // walking in from the right edge toward bottom-right
+                eye_look: (0.0, 0.0),
                 rng_state: (memory::now_unix() ^ 0x9E37_79B9_7F4A_7C15).max(1),
                 dirty: true,
+                topmost_assert_at: now,
+                tts_error_warned: false,
                 running: true,
             };
 
@@ -395,11 +418,7 @@ impl LailaApp {
         } else {
             self.work_area.right - self.win_w as i32 - pad
         };
-        let y = if c.is_top() {
-            self.work_area.top + pad
-        } else {
-            self.work_area.bottom - self.win_h as i32
-        };
+        let y = self.work_area.bottom - self.win_h as i32;
         (x, y)
     }
 
@@ -411,11 +430,7 @@ impl LailaApp {
         } else {
             self.win_w as f32 - 102.0 * self.scale
         };
-        let cy = if self.corner.is_top() {
-            76.0 * self.scale
-        } else {
-            self.win_h as f32 - 22.0 * self.scale
-        };
+        let cy = self.win_h as f32 - 22.0 * self.scale;
         (cx, cy, r)
     }
 
@@ -429,8 +444,8 @@ impl LailaApp {
     fn recreate_surface_for_dpi(&mut self, dpi: u32) {
         self.scale = dpi.max(96) as f32 / 96.0;
         self.work_area = primary_work_area();
-        let new_w = (324.0 * self.scale).round() as u32;
-        let new_h = (240.0 * self.scale).round() as u32;
+        let new_w = (BASE_WIN_W * self.scale).round() as u32;
+        let new_h = (BASE_WIN_H * self.scale).round() as u32;
         if new_w != self.win_w || new_h != self.win_h {
             unsafe {
                 SelectObject(self.mem_dc, self.old_dib);
@@ -445,39 +460,67 @@ impl LailaApp {
                 }
             }
         }
-        let margin_r = (14.0 * self.scale).round() as i32;
-        self.target_x = self.work_area.right - self.win_w as i32 - margin_r;
-        self.pos_x = self.target_x;
-        self.pos_y = self.work_area.bottom - self.win_h as i32;
+        let (tx, ty) = self.corner_coords(self.corner);
+        self.target_x = tx;
+        self.target_y = ty;
+        self.pos_x = tx;
+        self.pos_y = ty;
+        self.start_x = tx;
+        self.start_y = ty;
         self.dirty = true;
     }
 
     fn say(&mut self, text: &str, secs: f32) {
+        let safe_secs = secs.max(0.5);
         let now = Instant::now();
         self.bubble_text = Some(text.to_string());
-        self.bubble_until = Some(now + Duration::from_secs_f32(secs));
+        self.bubble_until = Some(now + Duration::from_secs_f32(safe_secs));
         self.state = CompanionState::Talking;
         self.state_started = now;
-        self.state_until = Some(now + Duration::from_secs_f32(secs.min(3.0)));
-        if self.config.voice_enabled {
-            if let Some(api_key) = secrets::load_key(self.provider.key_name()) {
-                // Speak via natural Groq Orpheus neural voice (autumn) on a background thread.
-                let tx = self.ai_tx.clone();
-                let hwnd_val = self.hwnd as isize;
-                let provider = self.provider;
-                let spoken = text.to_string();
-                std::thread::spawn(move || {
-                    let wav = ai::synthesize_speech_wav(provider, &api_key, &spoken).ok();
-                    let _ = tx.send(WorkerResult::TtsAudio { wav });
-                    unsafe {
-                        PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
-                    }
-                });
-            } else {
-                self.voice.speak(text);
-            }
-        }
+        self.state_until = Some(now + Duration::from_secs_f32(safe_secs.min(3.0)));
+        self.spawn_tts_only(text);
         self.dirty = true;
+    }
+
+    fn spawn_tts_only(&mut self, text: &str) {
+        if !self.config.voice_enabled {
+            return;
+        }
+        let azure_key = secrets::load_key("azure_speech");
+        let azure_region = self.config.azure_region.clone();
+        if let Some(api_key) = secrets::load_key(self.provider.key_name()) {
+            let tx = self.ai_tx.clone();
+            let hwnd_val = self.hwnd as isize;
+            let provider = self.provider;
+            let spoken = text.to_string();
+            std::thread::spawn(move || {
+                let wav = ai::synthesize_best_tts_wav(
+                    provider,
+                    &api_key,
+                    azure_key.as_deref(),
+                    &azure_region,
+                    &spoken,
+                )
+                .ok();
+                let _ = tx.send(WorkerResult::TtsAudio { wav });
+                unsafe {
+                    PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                }
+            });
+        } else if let Some(akey) = azure_key {
+            let tx = self.ai_tx.clone();
+            let hwnd_val = self.hwnd as isize;
+            let spoken = text.to_string();
+            std::thread::spawn(move || {
+                let wav = ai::synthesize_azure_tts_wav(&azure_region, &akey, &spoken).ok();
+                let _ = tx.send(WorkerResult::TtsAudio { wav });
+                unsafe {
+                    PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                }
+            });
+        } else {
+            self.voice.speak(text);
+        }
     }
 
     fn show_input(&mut self, mode: InputMode) {
@@ -500,8 +543,19 @@ impl LailaApp {
     fn start_walk_in(&mut self) {
         let now = Instant::now();
         self.hidden = false;
-        self.start_x = self.work_area.right + 10;
+        let (tx, ty) = self.corner_coords(self.corner);
+        self.target_x = tx;
+        self.target_y = ty;
+        self.start_x = if self.corner.is_left() {
+            self.work_area.left - self.win_w as i32 - 10
+        } else {
+            self.work_area.right + 10
+        };
+        self.start_y = ty;
         self.pos_x = self.start_x;
+        self.pos_y = ty;
+        self.facing = if self.target_x < self.start_x { -1.0 } else { 1.0 };
+        self.walk_duration_secs = 1.2;
         self.state = CompanionState::Walking;
         self.state_started = now;
         self.state_until = Some(now + Duration::from_millis(1200));
@@ -510,17 +564,20 @@ impl LailaApp {
         unsafe {
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
+        self.topmost_assert_at = now;
         self.dirty = true;
     }
 
     fn toggle_mic(&mut self) {
-        if self.ai_busy {
-            return;
+        if self.ai_busy && !self.mic.is_recording() {
+            // Allow interrupting an in-progress reply to start listening immediately.
+            self.voice.stop();
+            self.ai_busy = false;
         }
         if self.mic.is_recording() {
             // Stop & transcribe via Groq Whisper + reply via Groq Chat
             let Some(wav) = self.mic.stop_to_wav() else {
-                self.say("Didn't catch that — try holding a bit longer.", 3.5);
+                self.say("Didn't catch that — try speaking a bit louder.", 3.5);
                 return;
             };
             let Some(api_key) = secrets::load_key(self.provider.key_name()) else {
@@ -545,6 +602,8 @@ impl LailaApp {
             let personality = self.config.personality;
             let history = self.history.clone();
             let want_tts = self.config.voice_enabled;
+            let azure_key = secrets::load_key("azure_speech");
+            let azure_region = self.config.azure_region.clone();
             let speech_lang = self.config.speech_lang.clone();
             let mem_ctx = self.memory.build_ai_context();
 
@@ -552,13 +611,23 @@ impl LailaApp {
                 let transcript = ai::transcribe_wav(provider, &api_key, &speech_lang, &wav);
                 let reply = match &transcript {
                     Ok(text) if !text.trim().is_empty() => {
-                        Some(ai::chat(provider, &api_key, &model, personality, &mem_ctx, &history, text))
+                        let mut ctx = mem_ctx;
+                        if let Some(live) = web::fetch_live_context_if_needed(text) {
+                            ctx.push_str(&live);
+                        }
+                        Some(ai::chat(provider, &api_key, &model, personality, &ctx, &history, text))
                     }
                     _ => None,
                 };
                 let (wav_out, tts_err) = if want_tts {
                     if let Some(Ok(ref ai_text)) = reply {
-                        match ai::synthesize_speech_wav(provider, &api_key, ai_text) {
+                        match ai::synthesize_best_tts_wav(
+                            provider,
+                            &api_key,
+                            azure_key.as_deref(),
+                            &azure_region,
+                            ai_text,
+                        ) {
                             Ok(w) => (Some(w), None),
                             Err(e) => (None, Some(e)),
                         }
@@ -579,6 +648,10 @@ impl LailaApp {
                 }
             });
         } else {
+            // Barge-in: immediately stop Laila speaking when the user presses the mic button!
+            self.voice.stop();
+            self.bubble_text = None;
+            self.bubble_until = None;
             if !secrets::has_key(self.provider.key_name()) {
                 self.say("Save your Groq API key first — paste it in the box.", 5.0);
                 self.show_input(InputMode::ApiKey);
@@ -653,6 +726,10 @@ impl LailaApp {
                 return true;
             }
             let rel = text.split_once(' ').map(|x| x.1.trim()).unwrap_or("");
+            if rel.is_empty() {
+                self.say("Tell me which file to read, e.g. 'read Cargo.toml'.", 4.0);
+                return true;
+            }
             match dev::read_project_file_safe(&self.config.project_dir, rel) {
                 Ok((path, snippet)) => {
                     let consent = dev::confirm_action(
@@ -746,7 +823,8 @@ impl LailaApp {
                 _ => Some(now + Duration::from_secs_f32(reply.duration_secs.min(3.0))),
             };
             if self.config.voice_enabled {
-                self.voice.speak(&reply.text);
+                self.say(&reply.text, reply.duration_secs);
+                return;
             }
             self.dirty = true;
             return;
@@ -756,44 +834,12 @@ impl LailaApp {
         if self.try_dev_command(trimmed) {
             return;
         }
+        if let Some(ca) = clock::parse_clock_command(trimmed) {
+            self.handle_clock_action(ca);
+            return;
+        }
         if let Some(action) = memory::parse_local_action(trimmed) {
-            match action {
-                LocalAction::Remember { category, text } => {
-                    self.memory.add_memory(category, &text);
-                    self.say(&format!("Got it, I'll remember: {}", truncate_chars(&text, 90)), 5.0);
-                }
-                LocalAction::RemindIn { text, delay_secs } => {
-                    let due = memory::now_unix() + delay_secs;
-                    self.memory.add_reminder(&text, due, 0);
-                    let label = if delay_secs >= 3600 {
-                        format!("{}h", delay_secs / 3600)
-                    } else if delay_secs >= 60 {
-                        format!("{}m", delay_secs / 60)
-                    } else {
-                        format!("{}s", delay_secs)
-                    };
-                    self.say(&format!("Reminder set for {}: {}.", label, truncate_chars(&text, 80)), 5.0);
-                }
-                LocalAction::AddTask(text) => {
-                    self.memory.add_reminder(&text, 0, 0);
-                    self.say(&format!("Added task: {}.", truncate_chars(&text, 85)), 4.5);
-                }
-                LocalAction::ListTasks => {
-                    let msg = self.memory.pending_summary();
-                    self.say(&msg, 6.5);
-                }
-                LocalAction::ListMemories => {
-                    let msg = self.memory.memories_summary();
-                    self.say(&msg, 6.5);
-                }
-                LocalAction::CompleteTask(query) => {
-                    if let Some(done_txt) = self.memory.mark_done_matching(&query) {
-                        self.say(&format!("Marked done: {}.", truncate_chars(&done_txt, 80)), 4.5);
-                    } else {
-                        self.say("Couldn't find a matching pending task.", 4.0);
-                    }
-                }
-            }
+            self.handle_local_action(action);
             return;
         }
 
@@ -822,12 +868,24 @@ impl LailaApp {
         let mem_ctx = self.memory.build_ai_context();
         let user_msg = trimmed.to_string();
         let want_tts = self.config.voice_enabled;
+        let azure_key = secrets::load_key("azure_speech");
+        let azure_region = self.config.azure_region.clone();
 
         std::thread::spawn(move || {
-            let reply = ai::chat(provider, &api_key, &model, personality, &mem_ctx, &history, &user_msg);
+            let mut ctx = mem_ctx;
+            if let Some(live) = web::fetch_live_context_if_needed(&user_msg) {
+                ctx.push_str(&live);
+            }
+            let reply = ai::chat(provider, &api_key, &model, personality, &ctx, &history, &user_msg);
             let (wav_out, tts_err) = if want_tts {
                 if let Ok(ref ai_text) = reply {
-                    match ai::synthesize_speech_wav(provider, &api_key, ai_text) {
+                    match ai::synthesize_best_tts_wav(
+                        provider,
+                        &api_key,
+                        azure_key.as_deref(),
+                        &azure_region,
+                        ai_text,
+                    ) {
                         Ok(w) => (Some(w), None),
                         Err(e) => (None, Some(e)),
                     }
@@ -859,9 +917,101 @@ impl LailaApp {
         }
     }
 
-    fn say_with_audio(&mut self, text: &str, secs: f32, wav: Option<Vec<u8>>, _tts_err: Option<String>) {
+    fn handle_clock_action(&mut self, action: ClockAction) {
+        match action {
+            ClockAction::OpenWindowsClock => {
+                open_uri("ms-clock:");
+                self.say("Opened Windows Clock for you!", 3.5);
+            }
+            ClockAction::ShowTime => {
+                let t = clock::format_local_clock();
+                self.say(&t, 4.5);
+            }
+            ClockAction::StopwatchStart => {
+                self.stopwatch.start();
+                self.say(&format!("Stopwatch running ({}).", self.stopwatch.format_elapsed()), 3.8);
+            }
+            ClockAction::StopwatchStop => {
+                let _ = self.stopwatch.stop();
+                self.say(&format!("Stopwatch stopped at {}.", self.stopwatch.format_elapsed()), 4.5);
+            }
+            ClockAction::StopwatchStatus => {
+                let status = if self.stopwatch.is_running() { "running" } else { "stopped" };
+                self.say(&format!("Stopwatch {}: {}.", status, self.stopwatch.format_elapsed()), 4.2);
+            }
+            ClockAction::StopwatchReset => {
+                self.stopwatch.reset();
+                self.say("Stopwatch reset to 00:00.0.", 3.2);
+            }
+            ClockAction::ExportLastReminderToCalendar => {
+                let latest = self.memory.reminders.iter().rev().find(|r| !r.done);
+                let Some(rem) = latest else {
+                    self.say("No pending reminder to send to your Calendar yet.", 4.0);
+                    return;
+                };
+                if let Some(path) = clock::export_reminder_ics(&rem.text, rem.due_unix) {
+                    open_uri(&path.display().to_string());
+                    self.say(&format!("Opened '{}' in your Calendar app!", truncate_chars(&rem.text, 55)), 4.8);
+                } else {
+                    self.say("Could not create calendar reminder file.", 4.0);
+                }
+            }
+        }
+    }
+
+    fn handle_local_action(&mut self, action: LocalAction) {
+        match action {
+            LocalAction::Remember { category, text } => {
+                self.memory.add_memory(category, &text);
+                self.say(&format!("Got it, I'll remember: {}", truncate_chars(&text, 90)), 5.0);
+            }
+            LocalAction::RemindIn { text, delay_secs } => {
+                let due = memory::now_unix() + delay_secs;
+                self.memory.add_reminder(&text, due, 0);
+                let label = if delay_secs >= 3600 {
+                    format!("{}h", delay_secs / 3600)
+                } else if delay_secs >= 60 {
+                    format!("{}m", delay_secs / 60)
+                } else {
+                    format!("{}s", delay_secs)
+                };
+                self.say(&format!("Reminder set for {}: {}.", label, truncate_chars(&text, 80)), 5.0);
+            }
+            LocalAction::AddTask(text) => {
+                self.memory.add_reminder(&text, 0, 0);
+                self.say(&format!("Added task: {}.", truncate_chars(&text, 85)), 4.5);
+            }
+            LocalAction::ListTasks => {
+                let msg = self.memory.pending_summary();
+                self.say(&msg, 6.5);
+            }
+            LocalAction::ListMemories => {
+                let msg = self.memory.memories_summary();
+                self.say(&msg, 6.5);
+            }
+            LocalAction::CompleteTask(query) => {
+                if let Some(done_txt) = self.memory.mark_done_matching(&query) {
+                    self.say(&format!("Marked done: {}.", truncate_chars(&done_txt, 80)), 4.5);
+                } else {
+                    self.say("Couldn't find a matching pending task.", 4.0);
+                }
+            }
+        }
+    }
+
+    fn say_with_audio(&mut self, text: &str, secs: f32, wav: Option<Vec<u8>>, tts_err: Option<String>) {
         let now = Instant::now();
-        self.bubble_text = Some(text.to_string());
+        let display = if let Some(ref err) = tts_err {
+            if !self.tts_error_warned && self.config.voice_enabled {
+                self.tts_error_warned = true;
+                format!("{} (Orpheus TTS off: {})", text, truncate_chars(err, 60))
+            } else {
+                text.to_string()
+            }
+        } else {
+            text.to_string()
+        };
+        self.bubble_text = Some(display);
         self.bubble_until = Some(now + Duration::from_secs_f32(secs));
         self.state = CompanionState::Talking;
         self.state_started = now;
@@ -906,29 +1056,25 @@ impl LailaApp {
 
         match roll {
             0..=2 => {
-                // Move briskly to one of the other 4 REAL CORNERS (never rests in the center!).
-                let candidates = [
-                    Corner::BottomRight,
-                    Corner::BottomLeft,
-                    Corner::TopRight,
-                    Corner::TopLeft,
-                ];
-                let idx = (self.rand_u32() as usize) % candidates.len();
-                let dest_corner = candidates[idx];
-                if dest_corner != self.corner {
-                    let (dx, dy) = self.corner_coords(dest_corner);
-                    self.start_x = self.pos_x;
-                    self.start_y = self.pos_y;
-                    self.target_x = dx;
-                    self.target_y = dy;
-                    self.corner = dest_corner;
-                    let dist = ((dx - self.start_x) as f32).hypot((dy - self.start_y) as f32);
-                    self.walk_duration_secs = (dist / 420.0).clamp(1.0, 3.8);
-                    self.state = CompanionState::Walking;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
-                    self.dirty = true;
-                }
+                // Stay strictly on the bottom edge — only patrol between BottomLeft and BottomRight!
+                let dest_corner = if self.corner == Corner::BottomRight {
+                    Corner::BottomLeft
+                } else {
+                    Corner::BottomRight
+                };
+                let (dx, dy) = self.corner_coords(dest_corner);
+                self.start_x = self.pos_x;
+                self.start_y = self.pos_y;
+                self.target_x = dx;
+                self.target_y = dy;
+                self.facing = if dx < self.start_x { -1.0 } else { 1.0 };
+                self.corner = dest_corner;
+                let dist = ((dx - self.start_x) as f32).hypot((dy - self.start_y) as f32);
+                self.walk_duration_secs = (dist / 360.0).clamp(1.2, 4.2);
+                self.state = CompanionState::Walking;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
+                self.dirty = true;
             }
             3..=4 => {
                 self.state = CompanionState::Stretching;
@@ -981,12 +1127,20 @@ impl LailaApp {
         let personality = self.config.personality;
         let mem_ctx = self.memory.build_ai_context();
         let want_tts = self.config.voice_enabled;
+        let azure_key = secrets::load_key("azure_speech");
+        let azure_region = self.config.azure_region.clone();
 
         std::thread::spawn(move || {
             if let Ok(text) = ai::proactive_line(provider, &api_key, &model, personality, &mem_ctx, &time_label) {
                 if !text.trim().is_empty() {
                     let (wav_out, tts_err) = if want_tts {
-                        match ai::synthesize_speech_wav(provider, &api_key, &text) {
+                        match ai::synthesize_best_tts_wav(
+                            provider,
+                            &api_key,
+                            azure_key.as_deref(),
+                            &azure_region,
+                            &text,
+                        ) {
                             Ok(w) => (Some(w), None),
                             Err(e) => (None, Some(e)),
                         }
@@ -1013,93 +1167,69 @@ impl LailaApp {
 
     fn drain_ai_results(&mut self) {
         while let Ok(res) = self.ai_rx.try_recv() {
-            self.ai_busy = false;
             match res {
                 WorkerResult::TtsAudio { wav } => {
+                    // Do NOT clear `self.ai_busy` here — standalone TTS can return while a chat turn is in flight.
                     if let Some(w) = wav {
                         self.voice.play_wav_async(w);
                     }
                 }
                 WorkerResult::Spontaneous { text, wav, tts_err } => {
+                    self.ai_busy = false;
                     let dur = (5.0 + (text.len() as f32 / 24.0)).clamp(5.0, 12.0);
                     self.say_with_audio(&text, dur, wav, tts_err);
                 }
-                WorkerResult::ChatReply { user, reply, wav, tts_err } => match reply {
-                    Ok(raw_text) => {
-                        let text = self.apply_ai_tags(&raw_text);
-                        self.push_history(user, text.clone());
-                        let dur = (4.8 + (text.len() as f32 / 24.0)).clamp(4.8, 15.0);
-                        self.say_with_audio(&text, dur, wav, tts_err);
-                    }
-                    Err(e) => {
-                        self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
-                    }
-                },
-                WorkerResult::VoiceTurn { transcript, reply, wav, tts_err } => match (transcript, reply) {
-                    (Ok(user_text), maybe_reply) => {
-                        if user_text.trim().is_empty() {
-                            self.say("I didn't hear any speech — try speaking a little closer to the mic.", 4.5);
-                            continue;
+                WorkerResult::ChatReply { user, reply, wav, tts_err } => {
+                    self.ai_busy = false;
+                    match reply {
+                        Ok(raw_text) => {
+                            let text = self.apply_ai_tags(&raw_text);
+                            self.push_history(user, text.clone());
+                            let dur = (4.8 + (text.len() as f32 / 24.0)).clamp(4.8, 15.0);
+                            self.say_with_audio(&text, dur, wav, tts_err);
                         }
-                        // Execute local memory/reminder commands even when spoken by voice!
-                        if let Some(action) = memory::parse_local_action(&user_text) {
-                            match action {
-                                LocalAction::Remember { category, text } => {
-                                    self.memory.add_memory(category, &text);
-                                    self.say(&format!("Saved to memory: {}", truncate_chars(&text, 90)), 5.0);
-                                }
-                                LocalAction::RemindIn { text, delay_secs } => {
-                                    self.memory.add_reminder(&text, memory::now_unix() + delay_secs, 0);
-                                    let label = if delay_secs >= 3600 {
-                                        format!("{}h", delay_secs / 3600)
-                                    } else if delay_secs >= 60 {
-                                        format!("{}m", delay_secs / 60)
-                                    } else {
-                                        format!("{}s", delay_secs)
-                                    };
-                                    self.say(&format!("Reminder set for {}: {}.", label, truncate_chars(&text, 80)), 5.0);
-                                }
-                                LocalAction::AddTask(text) => {
-                                    self.memory.add_reminder(&text, 0, 0);
-                                    self.say(&format!("Added task: {}.", truncate_chars(&text, 85)), 4.5);
-                                }
-                                LocalAction::ListTasks => {
-                                    let msg = self.memory.pending_summary();
-                                    self.say(&msg, 6.5);
-                                }
-                                LocalAction::ListMemories => {
-                                    let msg = self.memory.memories_summary();
-                                    self.say(&msg, 6.5);
-                                }
-                                LocalAction::CompleteTask(query) => {
-                                    if let Some(done_txt) = self.memory.mark_done_matching(&query) {
-                                        self.say(&format!("Marked done: {}.", truncate_chars(&done_txt, 80)), 4.5);
-                                    } else {
-                                        self.say("Couldn't find a matching pending task.", 4.0);
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        match maybe_reply {
-                            Some(Ok(raw_ai)) => {
-                                let ai_text = self.apply_ai_tags(&raw_ai);
-                                self.push_history(user_text, ai_text.clone());
-                                let dur = (4.8 + (ai_text.len() as f32 / 24.0)).clamp(4.8, 15.0);
-                                self.say_with_audio(&ai_text, dur, wav, tts_err);
-                            }
-                            Some(Err(e)) => {
-                                self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
-                            }
-                            None => {
-                                self.say("Didn't catch that — try again.", 4.0);
-                            }
+                        Err(e) => {
+                            self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
                         }
                     }
-                    (Err(e), _) => {
-                        self.say(&format!("Mic/Whisper error: {}", truncate_chars(&e, 100)), 6.5);
+                }
+                WorkerResult::VoiceTurn { transcript, reply, wav, tts_err } => {
+                    self.ai_busy = false;
+                    match (transcript, reply) {
+                        (Ok(user_text), maybe_reply) => {
+                            if user_text.trim().is_empty() {
+                                self.say("I didn't hear any speech — try speaking a little closer to the mic.", 4.5);
+                                continue;
+                            }
+                            // Execute local clock / memory / reminder commands even when spoken by voice!
+                            if let Some(ca) = clock::parse_clock_command(&user_text) {
+                                self.handle_clock_action(ca);
+                                continue;
+                            }
+                            if let Some(action) = memory::parse_local_action(&user_text) {
+                                self.handle_local_action(action);
+                                continue;
+                            }
+                            match maybe_reply {
+                                Some(Ok(raw_ai)) => {
+                                    let ai_text = self.apply_ai_tags(&raw_ai);
+                                    self.push_history(user_text, ai_text.clone());
+                                    let dur = (4.8 + (ai_text.len() as f32 / 24.0)).clamp(4.8, 15.0);
+                                    self.say_with_audio(&ai_text, dur, wav, tts_err);
+                                }
+                                Some(Err(e)) => {
+                                    self.say(&format!("Groq error: {}", truncate_chars(&e, 110)), 6.5);
+                                }
+                                None => {
+                                    self.say("Didn't catch that — try again.", 4.0);
+                                }
+                            }
+                        }
+                        (Err(e), _) => {
+                            self.say(&format!("Mic/Whisper error: {}", truncate_chars(&e, 100)), 6.5);
+                        }
                     }
-                },
+                }
             }
         }
     }
@@ -1147,7 +1277,12 @@ impl LailaApp {
                 AppendMenuW(menu, MF_POPUP, pers_menu as usize, w_sub.as_ptr());
             }
 
-            append(menu, MENU_VOICE_TOGGLE, "Voice Output (Orpheus Natural)", self.config.voice_enabled);
+            let voice_label = if secrets::has_key("azure_speech") {
+                "Voice Output (Azure Neural)"
+            } else {
+                "Voice Output (Orpheus Natural)"
+            };
+            append(menu, MENU_VOICE_TOGGLE, voice_label, self.config.voice_enabled);
 
             // Microphone selector submenu
             let mic_devs = audio::list_devices();
@@ -1184,11 +1319,22 @@ impl LailaApp {
                     "Set Groq API Key…"
                 };
                 append(ai_menu, MENU_SET_API_KEY, label, has);
+                let has_az = secrets::has_key("azure_speech");
+                let az_label = if has_az {
+                    format!("Update Azure Speech Key… ({})", self.config.azure_region)
+                } else {
+                    "Set Azure Speech Key… (Free Malayalam TTS)".to_string()
+                };
+                append(ai_menu, MENU_SET_AZURE_KEY, &az_label, has_az);
+                AppendMenuW(ai_menu, MF_SEPARATOR, 0, ptr::null());
                 append(ai_menu, MENU_CLEAR_HISTORY, "Clear Chat History", false);
                 if has {
-                    append(ai_menu, MENU_CLEAR_KEY, "Remove Saved API Key", false);
+                    append(ai_menu, MENU_CLEAR_KEY, "Remove Saved Groq Key", false);
                 }
-                let w_sub = wide_null("AI Brain (Groq)");
+                if has_az {
+                    append(ai_menu, MENU_CLEAR_AZURE_KEY, "Remove Saved Azure Key", false);
+                }
+                let w_sub = wide_null("AI Brain & Voice");
                 AppendMenuW(menu, MF_POPUP, ai_menu as usize, w_sub.as_ptr());
             }
 
@@ -1204,6 +1350,25 @@ impl LailaApp {
                 append(mem_menu, MENU_OPEN_DATA_DIR, "Open Memory Folder", false);
                 let w_sub = wide_null("Memory & Tasks");
                 AppendMenuW(menu, MF_POPUP, mem_menu as usize, w_sub.as_ptr());
+            }
+
+            // Clock, Timer & Calendar submenu (native Windows integration)
+            let clock_menu = CreatePopupMenu();
+            if !clock_menu.is_null() {
+                append(clock_menu, MENU_CLOCK_OPEN_WIN, "Open Windows Clock (Alarms / Timer)", false);
+                append(clock_menu, MENU_CLOCK_SHOW_TIME, "Show Current Time", false);
+                AppendMenuW(clock_menu, MF_SEPARATOR, 0, ptr::null());
+                let sw_label = if self.stopwatch.is_running() {
+                    format!("Stop Stopwatch ({})", self.stopwatch.format_elapsed())
+                } else {
+                    format!("Start Stopwatch ({})", self.stopwatch.format_elapsed())
+                };
+                append(clock_menu, MENU_CLOCK_SW_TOGGLE, &sw_label, self.stopwatch.is_running());
+                append(clock_menu, MENU_CLOCK_SW_RESET, "Reset Stopwatch", false);
+                AppendMenuW(clock_menu, MF_SEPARATOR, 0, ptr::null());
+                append(clock_menu, MENU_CLOCK_EXPORT_ICS, "Add Last Reminder to Calendar (.ics)", false);
+                let w_sub = wide_null("Clock & Timer");
+                AppendMenuW(menu, MF_POPUP, clock_menu as usize, w_sub.as_ptr());
             }
 
             // Dev Assistant (Safe / Permission-Gated) submenu
@@ -1280,6 +1445,12 @@ impl LailaApp {
                     secrets::delete_key(self.provider.key_name());
                     self.say("Removed your saved Groq API key.", 3.8);
                 }
+                MENU_SET_AZURE_KEY => self.show_input(InputMode::AzureKey),
+                MENU_CLEAR_AZURE_KEY => {
+                    secrets::delete_key("azure_speech");
+                    self.tts_error_warned = false;
+                    self.say("Removed Azure Speech key. Using Groq Orpheus fallback.", 4.0);
+                }
                 MENU_CLEAR_HISTORY => {
                     self.history.clear();
                     self.memory.clear_history();
@@ -1293,6 +1464,17 @@ impl LailaApp {
                     let msg = self.memory.memories_summary();
                     self.say(&msg, 6.5);
                 }
+                MENU_CLOCK_OPEN_WIN => self.handle_clock_action(ClockAction::OpenWindowsClock),
+                MENU_CLOCK_SHOW_TIME => self.handle_clock_action(ClockAction::ShowTime),
+                MENU_CLOCK_SW_TOGGLE => {
+                    if self.stopwatch.is_running() {
+                        self.handle_clock_action(ClockAction::StopwatchStop);
+                    } else {
+                        self.handle_clock_action(ClockAction::StopwatchStart);
+                    }
+                }
+                MENU_CLOCK_SW_RESET => self.handle_clock_action(ClockAction::StopwatchReset),
+                MENU_CLOCK_EXPORT_ICS => self.handle_clock_action(ClockAction::ExportLastReminderToCalendar),
                 MENU_HYDRATION_TOGGLE => {
                     if self.config.hydration_mins > 0 {
                         self.config.hydration_mins = 0;
@@ -1564,11 +1746,13 @@ impl LailaApp {
                 }
                 InputEvent::SubmitApiKey(key) => {
                     self.input.hide();
-                    if key.trim().is_empty() {
+                    let cleaned = key.trim().trim_matches('"').trim_matches('\'').trim();
+                    if cleaned.is_empty() {
                         continue;
                     }
-                    match secrets::save_key(self.provider.key_name(), &key) {
+                    match secrets::save_key(self.provider.key_name(), cleaned) {
                         Ok(()) => {
+                            self.tts_error_warned = false;
                             self.say(
                                 "Groq key saved securely with Windows DPAPI! Click the mic or press Ctrl+Alt+L.",
                                 5.5,
@@ -1576,6 +1760,41 @@ impl LailaApp {
                         }
                         Err(e) => {
                             self.say(&format!("Could not save key: {}", e), 5.0);
+                        }
+                    }
+                }
+                InputEvent::SubmitAzureKey(raw) => {
+                    self.input.hide();
+                    let cleaned = raw.trim().trim_matches('"').trim_matches('\'').trim();
+                    if cleaned.is_empty() {
+                        continue;
+                    }
+                    let (region, key) = if let Some((r, k)) = cleaned.split_once(':') {
+                        (r.trim().to_ascii_lowercase(), k.trim())
+                    } else {
+                        (self.config.azure_region.clone(), cleaned)
+                    };
+                    if key.is_empty() {
+                        self.say("Azure Speech key was empty.", 3.5);
+                        continue;
+                    }
+                    if !region.is_empty() {
+                        self.config.azure_region = region;
+                        self.config.save();
+                    }
+                    match secrets::save_key("azure_speech", key) {
+                        Ok(()) => {
+                            self.tts_error_warned = false;
+                            self.say(
+                                &format!(
+                                    "Azure Neural voice saved ({})! Malayalam & Indian English ready.",
+                                    self.config.azure_region
+                                ),
+                                5.5,
+                            );
+                        }
+                        Err(e) => {
+                            self.say(&format!("Could not save Azure key: {}", e), 5.0);
                         }
                     }
                 }
@@ -1610,11 +1829,18 @@ impl LailaApp {
         } else {
             self.win_w as f32 - 52.0 * self.scale
         };
-        let char_foot_y = if self.corner.is_top() {
-            106.0 * self.scale
-        } else {
-            self.win_h as f32 - 4.0 * self.scale
-        };
+        let char_foot_y = self.win_h as f32 - 4.0 * self.scale;
+
+        // Smooth subtle cursor-tracking eye gaze (zero CPU cost when hidden).
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) } != 0 {
+            let head_screen_x = self.pos_x as f32 + char_cx;
+            let head_screen_y = self.pos_y as f32 + char_foot_y - 44.0 * char_scale;
+            let tx = ((pt.x as f32 - head_screen_x) / 280.0).clamp(-1.0, 1.0);
+            let ty = ((pt.y as f32 - head_screen_y) / 240.0).clamp(-1.0, 1.0);
+            self.eye_look.0 += (tx - self.eye_look.0) * 0.25;
+            self.eye_look.1 += (ty - self.eye_look.1) * 0.25;
+        }
 
         draw_laila(
             &mut self.canvas,
@@ -1624,6 +1850,8 @@ impl LailaApp {
             self.state,
             t,
             self.blink_active,
+            self.facing,
+            self.eye_look,
             &self.palette,
         );
 
@@ -1633,12 +1861,7 @@ impl LailaApp {
             } else {
                 char_cx - 12.0 * self.scale
             };
-            let below = self.corner.is_top();
-            let anchor_y = if below {
-                char_foot_y + 4.0 * self.scale
-            } else {
-                char_foot_y - 72.0 * char_scale
-            };
+            let anchor_y = char_foot_y - 72.0 * char_scale;
             draw_speech_bubble(
                 &mut self.canvas,
                 &self.text_renderer,
@@ -1646,7 +1869,7 @@ impl LailaApp {
                 anchor_x,
                 anchor_y,
                 self.scale * 1.05,
-                below,
+                false,
             );
         }
 
@@ -1673,15 +1896,19 @@ impl LailaApp {
                 &blend,
                 ULW_ALPHA,
             );
-            SetWindowPos(
-                self.hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+            // Re-assert topmost periodically instead of every single animation frame.
+            if now.duration_since(self.topmost_assert_at) >= Duration::from_secs(3) {
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                self.topmost_assert_at = now;
+            }
         }
         self.dirty = false;
     }
@@ -1712,10 +1939,11 @@ impl LailaApp {
 
             let now = Instant::now();
 
-            // Fire any due reminders (event-driven, zero polling!).
+            // Fire any due reminders (event-driven, zero polling!) with a real Windows notification toast.
             if !self.mic.is_recording() && !self.ai_busy {
                 let due = self.memory.collect_due(memory::now_unix());
                 if let Some(first) = due.first() {
+                    show_tray_toast(self.hwnd, TRAY_ID, "Laila Reminder", first);
                     self.say(&format!("Reminder: {}", first), 7.5);
                 }
             }
@@ -1727,8 +1955,8 @@ impl LailaApp {
                         self.toggle_mic();
                     }
                     VadStatus::NoSpeechTimeout => {
-                        self.mic.cancel();
-                        self.say("No voice detected — check your mic or click to try again.", 4.5);
+                        // Even if VAD didn't trigger clearly on a quiet mic, stop after 9s and let Whisper check it!
+                        self.toggle_mic();
                     }
                     VadStatus::KeepRecording => {}
                 }
@@ -1738,13 +1966,20 @@ impl LailaApp {
                 let elapsed = now.duration_since(self.state_started).as_secs_f32();
                 let dur = self.walk_duration_secs.max(0.5);
                 let frac = (elapsed / dur).clamp(0.0, 1.0);
-                let eased = 1.0 - (1.0 - frac).powi(3);
+                // Smooth cubic ease-in-out for natural start/stop momentum along the bottom edge.
+                let eased = if frac < 0.5 {
+                    4.0 * frac * frac * frac
+                } else {
+                    1.0 - (-2.0 * frac + 2.0).powi(3) * 0.5
+                };
                 self.pos_x = self.start_x + ((self.target_x - self.start_x) as f32 * eased).round() as i32;
                 self.pos_y = self.start_y + ((self.target_y - self.start_y) as f32 * eased).round() as i32;
                 self.dirty = true;
                 if frac >= 1.0 {
                     self.pos_x = self.target_x;
                     self.pos_y = self.target_y;
+                    // Face slightly inward toward the desktop once parked in a corner.
+                    self.facing = if self.corner.is_left() { 1.0 } else { -1.0 };
                     if self.walk_duration_secs <= 1.25 && self.start_x > self.work_area.right {
                         if secrets::has_key(self.provider.key_name()) {
                             let seed = self.rand_u32();
@@ -1808,11 +2043,13 @@ impl LailaApp {
             if self.state == CompanionState::Idle && !self.hidden && !self.mic.is_recording() && !self.ai_busy {
                 if self.blink_active && now >= self.blink_end {
                     self.blink_active = false;
-                    self.next_blink = now + Duration::from_secs(7);
+                    // Natural varied blink interval (3..7 seconds) instead of robotic fixed cadence.
+                    let next_ms = 3200 + (self.rand_u32() % 3800) as u64;
+                    self.next_blink = now + Duration::from_millis(next_ms);
                     self.dirty = true;
                 } else if !self.blink_active && now >= self.next_blink {
                     self.blink_active = true;
-                    self.blink_end = now + Duration::from_millis(140);
+                    self.blink_end = now + Duration::from_millis(135);
                     self.dirty = true;
                 }
             } else if self.blink_active {
@@ -1897,7 +2134,7 @@ impl Drop for LailaApp {
                 nid.uID = TRAY_ID;
                 Shell_NotifyIconW(NIM_DELETE, &mut nid);
             }
-            if !self.tray_icon.is_null() {
+            if self.owns_tray_icon && !self.tray_icon.is_null() {
                 DestroyIcon(self.tray_icon);
             }
             SelectObject(self.mem_dc, self.old_dib);

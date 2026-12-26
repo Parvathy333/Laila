@@ -6,7 +6,7 @@ description = "Laila — lightweight native Rust/Win32 personal AI desktop compa
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = true
 codegen-units = 1
 strip = "symbols"
 panic = "abort"

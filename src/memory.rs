@@ -41,7 +41,7 @@ pub fn data_dir() -> Option<PathBuf> {
     Some(PathBuf::from(appdata).join("Laila"))
 }
 
-fn atomic_write(path: &PathBuf, content: &str) {
+pub(crate) fn atomic_write(path: &PathBuf, content: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -370,8 +370,22 @@ pub enum LocalAction {
     CompleteTask(String),
 }
 
+/// Safely strips an ASCII prefix case-insensitively without ever slicing inside a UTF-8 char.
+fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if !prefix.is_ascii() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let pbytes = prefix.as_bytes();
+    if bytes.len() >= pbytes.len() && bytes[..pbytes.len()].eq_ignore_ascii_case(pbytes) {
+        s.get(pbytes.len()..)
+    } else {
+        None
+    }
+}
+
 pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
-    let trimmed = raw.trim().trim_end_matches(&['.', '!', '?'][..]).trim();
+    let trimmed = raw.trim().trim_end_matches(['.', '!', '?']).trim();
     let lower = trimmed.to_ascii_lowercase();
 
     // Strip polite/filler spoken prefixes ("hey ", "so ", "okay ", "can you ", "please ", "laila ").
@@ -383,9 +397,11 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
             "hey, ", "hey ", "so ", "okay, ", "okay ", "ok, ", "ok ",
             "can you please ", "could you please ", "can you ", "could you ", "please ",
         ] {
-            if clean.len() > lead.len() && clean[..lead.len()].eq_ignore_ascii_case(lead) {
-                clean = clean[lead.len()..].trim();
-                changed = true;
+            if let Some(rest) = strip_ascii_prefix_ci(clean, lead) {
+                if !rest.is_empty() {
+                    clean = rest.trim();
+                    changed = true;
+                }
             }
         }
         if !changed {
@@ -401,10 +417,11 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
         "set a reminder for ",
         "set reminder in ",
         "set reminder for ",
+        "set a timer for ",
+        "set timer for ",
         "timer for ",
     ] {
-        if clow.starts_with(prefix) {
-            let rest = &clean[prefix.len()..];
+        if let Some(rest) = strip_ascii_prefix_ci(clean, prefix) {
             if let Some((delay, task)) = parse_duration_and_task(rest) {
                 return Some(LocalAction::RemindIn {
                     text: task,
@@ -429,22 +446,24 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
         "remember that ", "remember: ", "remember ", "save that ", "note that ",
         "keep in mind that ", "keep in mind ",
     ] {
-        if clow.starts_with(prefix) && !clow.contains("what do you remember") {
-            let body = clean[prefix.len()..].trim().to_string();
-            if body.len() >= 3 {
-                let cat = infer_category(&body);
-                return Some(LocalAction::Remember {
-                    category: cat,
-                    text: body,
-                });
+        if let Some(rest) = strip_ascii_prefix_ci(clean, prefix) {
+            if !clow.contains("what do you remember") {
+                let body = rest.trim().to_string();
+                if body.len() >= 3 {
+                    let cat = infer_category(&body);
+                    return Some(LocalAction::Remember {
+                        category: cat,
+                        text: body,
+                    });
+                }
             }
         }
     }
 
     // "add task ..." / "todo ..." / "add ... to my tasks"
     for prefix in ["add task ", "add a task ", "new task ", "todo ", "todo: ", "task: "] {
-        if clow.starts_with(prefix) {
-            let body = clean[prefix.len()..].trim().to_string();
+        if let Some(rest) = strip_ascii_prefix_ci(clean, prefix) {
+            let body = rest.trim().to_string();
             if !body.is_empty() {
                 return Some(LocalAction::AddTask(body));
             }
@@ -453,8 +472,8 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
 
     // "done ..." / "finish ..."
     for prefix in ["done ", "mark done ", "complete task ", "finished "] {
-        if clow.starts_with(prefix) {
-            let body = clean[prefix.len()..].trim().to_string();
+        if let Some(rest) = strip_ascii_prefix_ci(clean, prefix) {
+            let body = rest.trim().to_string();
             if !body.is_empty() {
                 return Some(LocalAction::CompleteTask(body));
             }
@@ -546,9 +565,11 @@ fn parse_trailing_duration(s: &str) -> Option<(u64, String)> {
         "remind me to ", "remind me about ", "remind me ",
         "remember that i want to ", "remember to ", "remember that ", "remember ",
     ] {
-        if task.len() > lead.len() && task[..lead.len()].eq_ignore_ascii_case(lead) {
-            task = task[lead.len()..].trim();
-            break;
+        if let Some(rest) = strip_ascii_prefix_ci(task, lead) {
+            if !rest.is_empty() {
+                task = rest.trim();
+                break;
+            }
         }
     }
     let clean_task = if task.is_empty() {
@@ -619,6 +640,27 @@ mod tests {
                 assert!(text.contains("drink water"));
             }
             _ => panic!("failed: trailing remember in one minute"),
+        }
+    }
+
+    #[test]
+    fn malayalam_utf8_never_panics() {
+        for sample in [
+            "നമസ്കാരം",
+            "എന്താ വിശേഷം?",
+            "സുഖമാണോ ലാലാ?",
+            "എനിക്ക് വെള്ളം കുടിക്കാൻ ഓർമ്മിപ്പിക്കുക",
+            "remind me to വെള്ളം കുടിക്കുക in 2 minutes",
+            "remember മലയാളം പാട്ട്",
+        ] {
+            let _ = parse_local_action(sample);
+        }
+        match parse_local_action("set a timer for 5 minutes tea") {
+            Some(LocalAction::RemindIn { delay_secs, text }) => {
+                assert_eq!(delay_secs, 300);
+                assert_eq!(text, "tea");
+            }
+            _ => panic!("failed: set a timer for 5 minutes tea"),
         }
     }
 }

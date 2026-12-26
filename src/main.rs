@@ -6,6 +6,7 @@ mod audio;
 mod bubble;
 mod canvas;
 mod character;
+mod clock;
 mod config;
 mod dev;
 mod http;
@@ -15,6 +16,7 @@ mod memory;
 mod persona;
 mod secrets;
 mod tts;
+mod web;
 mod win32;
 
 fn main() {

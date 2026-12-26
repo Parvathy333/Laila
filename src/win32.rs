@@ -108,10 +108,13 @@ pub const MONITOR_DEFAULTTOPRIMARY: DWORD = 1;
 pub const MONITOR_DEFAULTTONEAREST: DWORD = 2;
 
 pub const NIM_ADD: DWORD = 0;
+pub const NIM_MODIFY: DWORD = 1;
 pub const NIM_DELETE: DWORD = 2;
 pub const NIF_MESSAGE: UINT = 0x0001;
 pub const NIF_ICON: UINT = 0x0002;
 pub const NIF_TIP: UINT = 0x0004;
+pub const NIF_INFO: UINT = 0x0010;
+pub const NIIF_INFO: DWORD = 0x0000_0001;
 
 pub const MF_STRING: UINT = 0x0000_0000;
 pub const MF_UNCHECKED: UINT = 0x0000_0000;
@@ -371,6 +374,7 @@ extern "system" {
         dwFlags: DWORD,
     ) -> DWORD;
     pub fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> HCURSOR;
+    pub fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
     pub fn MonitorFromPoint(pt: POINT, dwFlags: DWORD) -> HMONITOR;
     pub fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *mut MONITORINFO) -> BOOL;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
@@ -472,6 +476,34 @@ pub fn open_folder(path: &std::path::Path) {
     let target = wide_null(&path.display().to_string());
     unsafe {
         ShellExecuteW(ptr::null_mut(), op.as_ptr(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOW);
+    }
+}
+
+/// Opens a Windows URI scheme (like `ms-clock:`) or file (like `.ics`) with the default app.
+pub fn open_uri(uri: &str) {
+    let op = wide_null("open");
+    let target = wide_null(uri);
+    unsafe {
+        ShellExecuteW(ptr::null_mut(), op.as_ptr(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOW);
+    }
+}
+
+/// Shows a real Windows Notification Center toast/balloon from the tray icon (with system sound).
+pub fn show_tray_toast(hwnd: HWND, tray_id: UINT, title: &str, body: &str) {
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+        nid.hWnd = hwnd;
+        nid.uID = tray_id;
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_INFO;
+        let wt = wide_null(title);
+        let tn = wt.len().min(nid.szInfoTitle.len());
+        nid.szInfoTitle[..tn].copy_from_slice(&wt[..tn]);
+        let wb = wide_null(body);
+        let bn = wb.len().min(nid.szInfo.len());
+        nid.szInfo[..bn].copy_from_slice(&wb[..bn]);
+        Shell_NotifyIconW(NIM_MODIFY, &mut nid);
     }
 }
 

@@ -58,14 +58,14 @@ extern "system" {
 const WHDR_DONE: u32 = 0x0000_0001;
 
 /// Parses a WAV byte stream by scanning RIFF chunks to find `fmt ` and `data`,
-/// properly skipping any `LIST` or metadata chunks.
-fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, &[u8])> {
+/// returning `(format, data_offset, data_len)` so callers can play in-place without cloning.
+fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, usize, usize)> {
     if wav.len() < 12 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
         return None;
     }
     let mut pos = 12usize;
     let mut fmt_out: Option<WAVEFORMATEX> = None;
-    let mut pcm_out: Option<&[u8]> = None;
+    let mut pcm_range: Option<(usize, usize)> = None;
 
     while pos + 8 <= wav.len() {
         let id = &wav[pos..pos + 4];
@@ -102,7 +102,7 @@ fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, &[u8])> {
             } else {
                 payload_end
             };
-            pcm_out = Some(&wav[payload_start..end]);
+            pcm_range = Some((payload_start, end.saturating_sub(payload_start)));
             if fmt_out.is_some() {
                 break;
             }
@@ -116,8 +116,8 @@ fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, &[u8])> {
         pos += step;
     }
 
-    match (fmt_out, pcm_out) {
-        (Some(fmt), Some(pcm)) if !pcm.is_empty() => Some((fmt, pcm)),
+    match (fmt_out, pcm_range) {
+        (Some(fmt), Some((off, len))) if len > 0 => Some((fmt, off, len)),
         _ => None,
     }
 }
@@ -187,18 +187,18 @@ impl Voice {
         self.stop_flag = new_flag.clone();
 
         std::thread::spawn(move || {
-            let Some((fmt, pcm_slice)) = parse_wav_pcm(&wav) else {
+            let Some((fmt, pcm_off, pcm_len)) = parse_wav_pcm(&wav) else {
                 return;
             };
-            let mut pcm = pcm_slice.to_vec();
+            let mut wav = wav;
             let mut hwo: HWAVEOUT = ptr::null_mut();
             unsafe {
                 if waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != 0 || hwo.is_null() {
                     return;
                 }
                 let mut hdr = WAVEHDR {
-                    lpData: pcm.as_mut_ptr(),
-                    dwBufferLength: pcm.len() as u32,
+                    lpData: wav.as_mut_ptr().add(pcm_off),
+                    dwBufferLength: pcm_len as u32,
                     dwBytesRecorded: 0,
                     dwUser: 0,
                     dwFlags: 0,
@@ -214,7 +214,7 @@ impl Voice {
                                 waveOutReset(hwo);
                                 break;
                             }
-                            std::thread::sleep(std::time::Duration::from_millis(25));
+                            std::thread::sleep(std::time::Duration::from_millis(15));
                         }
                     }
                     waveOutUnprepareHeader(hwo, &mut hdr, hsz);
@@ -277,12 +277,22 @@ impl Voice {
             let vtbl = *(self.voice as *mut *mut *const c_void);
             let speak_fn: extern "system" fn(*mut c_void, *const u16, u32, *mut u32) -> i32 =
                 std::mem::transmute(*vtbl.add(20));
-            let _ = speak_fn(
+            let hr = speak_fn(
                 self.voice,
                 w.as_ptr(),
                 SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_XML,
                 ptr::null_mut(),
             );
+            // If no female voice matched the XML filter, retry with default system voice so we never stay mute.
+            if hr < 0 {
+                let plain = wide_null(text);
+                let _ = speak_fn(
+                    self.voice,
+                    plain.as_ptr(),
+                    SPF_ASYNC | SPF_PURGEBEFORESPEAK,
+                    ptr::null_mut(),
+                );
+            }
         }
     }
 

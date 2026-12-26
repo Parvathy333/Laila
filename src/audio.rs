@@ -19,12 +19,12 @@ const CHANNELS: u16 = 1;
 const BITS_PER_SAMPLE: u16 = 16;
 const MAX_RECORD_SECS: u32 = 25;
 
-// Calibration & silence-detection timings (with brief warm-up for Bluetooth HFP switch)
-const WARMUP_DURATION: Duration = Duration::from_millis(250);
-const CALIBRATION_DURATION: Duration = Duration::from_millis(550);
-const SILENCE_STOP_DURATION: Duration = Duration::from_millis(1200);
+// Calibration & silence-detection timings (tuned for Bluetooth & laptop mics)
+const WARMUP_DURATION: Duration = Duration::from_millis(120);
+const CALIBRATION_DURATION: Duration = Duration::from_millis(320);
+const SILENCE_STOP_DURATION: Duration = Duration::from_millis(1350);
 const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_UTTERANCE_DURATION: Duration = Duration::from_secs(24);
+const MAX_UTTERANCE_DURATION: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum VadStatus {
@@ -105,6 +105,7 @@ pub struct MicRecorder {
     noise_samples: u32,
     speech_threshold: f32,
     silence_threshold: f32,
+    speech_streak: u8,
     heard_speech: bool,
     last_speech_at: Instant,
     last_pos: usize,
@@ -171,8 +172,9 @@ impl MicRecorder {
             started_at: now,
             noise_sum: 0.0,
             noise_samples: 0,
-            speech_threshold: 160.0,
-            silence_threshold: 110.0,
+            speech_threshold: 130.0,
+            silence_threshold: 90.0,
+            speech_streak: 0,
             heard_speech: false,
             last_speech_at: now,
             last_pos: 0,
@@ -204,7 +206,11 @@ impl MicRecorder {
 
         let mut hwi: HWAVEIN = ptr::null_mut();
         unsafe {
-            let res = waveInOpen(&mut hwi, device_id, &wfx, 0, 0, CALLBACK_NULL);
+            let mut res = waveInOpen(&mut hwi, device_id, &wfx, 0, 0, CALLBACK_NULL);
+            // Fall back to default mapper if the selected/Bluetooth device just disconnected.
+            if (res != 0 || hwi.is_null()) && device_id != WAVE_MAPPER {
+                res = waveInOpen(&mut hwi, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL);
+            }
             if res != 0 || hwi.is_null() {
                 self.free_buffer();
                 return Err("Could not open default microphone");
@@ -240,8 +246,9 @@ impl MicRecorder {
         self.started_at = now;
         self.noise_sum = 0.0;
         self.noise_samples = 0;
-        self.speech_threshold = 160.0;
-        self.silence_threshold = 110.0;
+        self.speech_threshold = 130.0;
+        self.silence_threshold = 90.0;
+        self.speech_streak = 0;
         self.heard_speech = false;
         self.last_speech_at = now;
         self.last_pos = 0;
@@ -288,19 +295,29 @@ impl MicRecorder {
             if elapsed < WARMUP_DURATION {
                 // Skip initial Bluetooth HFP switch transition.
             } else if elapsed < CALIBRATION_DURATION {
-                // Measure actual room / headset noise floor.
-                self.noise_sum += rms as f64;
+                // Measure room / headset noise floor; cap so speaking immediately won't raise threshold too high.
+                let sample_rms = rms.min(160.0);
+                self.noise_sum += sample_rms as f64;
                 self.noise_samples += 1;
                 let floor = (self.noise_sum / self.noise_samples as f64) as f32;
-                self.speech_threshold = (floor * 3.0 + 38.0).clamp(48.0, 600.0);
-                self.silence_threshold = (floor * 2.0 + 22.0).clamp(32.0, 420.0);
+                self.speech_threshold = (floor * 2.4 + 34.0).clamp(42.0, 320.0);
+                self.silence_threshold = (floor * 1.65 + 18.0).clamp(28.0, 220.0);
             } else if !self.heard_speech {
                 if rms >= self.speech_threshold {
-                    self.heard_speech = true;
-                    self.last_speech_at = now;
+                    self.speech_streak = self.speech_streak.saturating_add(1);
+                    // Require 2 brief chunks to ignore single keyboard clicks, unless clearly loud.
+                    if self.speech_streak >= 2 || rms >= self.speech_threshold * 1.8 {
+                        self.heard_speech = true;
+                        self.last_speech_at = now;
+                    }
+                } else {
+                    self.speech_streak = 0;
                 }
             } else if rms >= self.silence_threshold {
                 self.last_speech_at = now;
+            } else {
+                // Gently adapt noise threshold upward if room hum sits right below speech.
+                self.silence_threshold = self.silence_threshold.max(rms * 1.15).min(240.0);
             }
         }
 
@@ -334,6 +351,7 @@ impl MicRecorder {
         self.live_level = 0.0;
 
         let wav = if recorded >= 6400 {
+            normalize_pcm_i16(&mut self.buffer[..recorded]);
             Some(build_wav(&self.buffer[..recorded]))
         } else {
             None
@@ -371,6 +389,31 @@ fn compute_rms_i16(bytes: &[u8]) -> f32 {
         sum_sq += sample * sample;
     }
     (sum_sq / n as f64).sqrt() as f32
+}
+
+/// Gently normalizes quiet laptop/Bluetooth mic PCM in-place (zero extra allocation)
+/// so Whisper receives crisp, consistent speech levels without clipping.
+fn normalize_pcm_i16(bytes: &mut [u8]) {
+    let mut peak: i32 = 0;
+    for pair in bytes.chunks_exact(2) {
+        let v = (i16::from_le_bytes([pair[0], pair[1]]) as i32).abs();
+        if v > peak {
+            peak = v;
+        }
+    }
+    // Skip pure silence or already-loud audio.
+    if peak < 180 || peak >= 23_000 {
+        return;
+    }
+    let target_peak = 24_000.0_f32;
+    let gain = (target_peak / peak as f32).clamp(1.0, 6.0);
+    for pair in bytes.chunks_exact_mut(2) {
+        let s = i16::from_le_bytes([pair[0], pair[1]]) as f32;
+        let boosted = (s * gain).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let out = boosted.to_le_bytes();
+        pair[0] = out[0];
+        pair[1] = out[1];
+    }
 }
 
 fn build_wav(pcm: &[u8]) -> Vec<u8> {

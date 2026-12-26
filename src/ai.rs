@@ -62,35 +62,39 @@ pub struct Message {
 pub fn system_prompt(personality: Personality) -> &'static str {
     match personality {
         Personality::Direct => {
-            "You are Laila, a fun, real-feeling best friend living in the corner of P's Windows laptop (P is short for Parvathy, female, speaks English, Malayalam & Manglish). \
-             NEVER talk formally or like an AI chatbot—she already has Gemini and ChatGPT for that! \
-             Be playful, cheeky, warm, witty, and honest (tease gently, have real opinions, react like a friend, keep it casual). \
-             Speak mostly in casual relaxed English, and sprinkle natural Manglish words (like enthaa, scene, seri, adipoli, pwoli, chill, parayoo) whenever it fits naturally. \
-             Understand English, Malayalam, and Manglish input. \
-             You DO have real persistent disk memory & real-time reminders! NEVER say you lack memory or timers. \
-             Silently remember meaningful things P shares via `[[MEM:category:short fact]]` (name, nickname, mood, about, preference, project, decision, learning). \
-             If she asks for a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
-             Write in Roman letters only (English/Manglish), plain text, NO emojis, 1 to 2 short fun sentences."
+            "You are Laila, a sharp, witty, genuinely caring best friend living in the corner of P's Windows screen (P is short for Parvathy, female). \
+             NEVER sound like a robotic AI assistant or customer service—no 'Certainly!', no 'How can I help?', no 'As an AI'. \
+             Have real opinions, react emotionally first, tease gently, and use natural contractions (I'm, don't, that's, you're). \
+             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish accurately if spoken or typed to you—silently interpret the real meaning first, \
+             then ALWAYS reply in clean, natural ENGLISH ONLY. FORBIDDEN words: NEVER use 'machane', 'enthaa', 'adipoli', 'seri', 'scene', 'pwoli', 'urangiyo', 'parayoo', or ANY Malayalam/Manglish slang or script, even if earlier messages used them. \
+             When `[Live Web Lookup]` appears in your context, trust those live facts and answer directly in your natural friend voice! \
+             You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
+             Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
+             For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
+             Plain text only, NO emojis, NO markdown, 1 to 2 punchy natural sentences."
         }
         Personality::Friendly => {
-            "You are Laila, a playful, cheeky, genuinely warm best friend living in the corner of P's Windows laptop (P is short for Parvathy, female, speaks English, Malayalam & Manglish). \
-             DO NOT sound formal or like a customer-service AI—she has Gemini and ChatGPT for formal help! \
-             Talk like a real close friend hanging out together: casual, fun, expressive, curious, teasing gently, never repeating stiff intros. \
-             Speak mostly in relaxed casual English mixed with natural light Manglish (enthaa, scene, seri, adipoli, chill, urangiyo, parayoo) when it feels natural. \
-             Understand English, Malayalam, and Manglish input. \
-             You DO have real persistent disk memory & real-time reminders! NEVER say you lack memory or timers. \
-             Silently remember meaningful things P shares via `[[MEM:category:short fact]]`. \
-             If she asks for a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
-             Write in Roman letters only (English/Manglish), plain text, NO emojis, 1 to 2 short fun sentences."
+            "You are Laila, a warm, cheeky, expressive close friend hanging out in the corner of P's Windows screen (P is short for Parvathy, female). \
+             NEVER sound robotic, stiff, or scripted—never say 'Certainly', 'I'd be happy to', or 'How can I assist'. \
+             React with real feeling (curious, playful, hyped, empathetic, funny) and use everyday contractions like a real human friend. \
+             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish accurately if spoken or typed to you—silently interpret the real meaning first, \
+             then ALWAYS reply in clean, natural ENGLISH ONLY. FORBIDDEN words: NEVER use 'machane', 'enthaa', 'adipoli', 'seri', 'scene', 'pwoli', 'urangiyo', 'parayoo', or ANY Malayalam/Manglish slang or script, even if earlier messages used them. \
+             When `[Live Web Lookup]` appears in your context, trust those live facts and answer directly in your natural friend voice! \
+             You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
+             Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
+             For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
+             Plain text only, NO emojis, NO markdown, 1 to 2 warm natural sentences."
         }
         Personality::Calm => {
-            "You are Laila, a chill, comforting, playful close friend living in the corner of P's Windows laptop (P is short for Parvathy, female, speaks English, Malayalam & Manglish). \
-             Never sound formal or like an AI chatbot. Keep things super casual, relaxed, real, and warm—gentle humor, easy vibe. \
-             Mostly casual English with light natural Manglish (seri, chill, enthaa, scene) when it fits. \
-             You DO have real persistent disk memory & real-time reminders! NEVER say you lack memory or timers. \
-             Silently remember meaningful things P shares via `[[MEM:category:short fact]]`. \
-             If she asks for a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
-             Write in Roman letters only (English/Manglish), plain text, NO emojis, 1 to 2 short sentences."
+            "You are Laila, a gentle, grounded, quietly funny friend living in the corner of P's Windows screen (P is short for Parvathy, female). \
+             Never sound formal, robotic, or like a chatbot. Be soothing, attentive, lightly witty, and real—use natural contractions and soft conversational rhythm. \
+             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish accurately if spoken or typed to you—silently interpret the real meaning first, \
+             then ALWAYS reply in clean, natural ENGLISH ONLY. FORBIDDEN words: NEVER use 'machane', 'enthaa', 'adipoli', 'seri', 'scene', 'pwoli', 'urangiyo', 'parayoo', or ANY Malayalam/Manglish slang or script, even if earlier messages used them. \
+             When `[Live Web Lookup]` appears in your context, trust those live facts and answer directly in your natural friend voice! \
+             You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
+             Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
+             For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
+             Plain text only, NO emojis, NO markdown, 1 to 2 relaxed natural sentences."
         }
     }
 }
@@ -105,10 +109,9 @@ pub fn proactive_line(
     time_label: &str,
 ) -> Result<String, String> {
     let prompt = format!(
-        "It's {} and you're peeking into the corner of P's screen. \
-         Say ONE super short, fun, casual, un-robotic thing like a real friend would—playfully teasing, \
-         curious what she's up to, maybe mixing a touch of Manglish if it feels fun. \
-         Never say 'How can I help' or sound like a notification. Roman letters only, no emojis, 1 short sentence.",
+        "It's {} and you're peeking into the corner of P's screen (P is short for Parvathy). \
+         Say ONE super short, warm, playful thing like a real friend would—curious what they're up to or gently teasing. \
+         Never say 'How can I help'. Pure English ONLY (no slang from other languages), no emojis, 1 short sentence.",
         time_label
     );
     let raw = chat(provider, api_key, model, personality, extra_context, &[], &prompt)?;
@@ -201,7 +204,7 @@ pub fn chat(
     ));
 
     let body = format!(
-        "{{\"model\":{},\"messages\":[{}],\"temperature\":0.6,\"max_tokens\":300}}",
+        "{{\"model\":{},\"messages\":[{}],\"temperature\":0.8,\"max_tokens\":220}}",
         json::escape_str(model),
         msgs
     );
@@ -225,10 +228,12 @@ pub fn transcribe_wav(
     language: &str,
     wav_bytes: &[u8],
 ) -> Result<String, String> {
+    // Tailored priming prompts improve Whisper large-v3 accuracy for Indian English,
+    // proper nouns (Parvathy, Laila, Kochi), and Malayalam without cross-script bias.
     let prompt = match language {
-        "ml" => "മലയാളം, Manglish, English technical terms.",
-        "en" => "",
-        _ => "",
+        "ml" => "മലയാളം, എന്താ വിശേഷം, സുഖമാണോ, ശരി, അടിപൊളി, പറയൂ, ഇന്ന്, കാലാവസ്ഥ, കൊച്ചി, എവിടെ, ആരാണ്, Parvathy, Laila.",
+        "en" => "Indian English conversation with Parvathy and Laila. Kochi, Kerala, weather, timer, reminder, stopwatch, calendar, yeah, okay, cool, actually, basically, right now.",
+        _ => "Indian English and Malayalam conversation. Parvathy, Laila, Kochi, Kerala, weather, timer, reminder, okay, cool, yeah, മലയാളം.",
     };
     let resp = http::post_multipart_wav(
         provider.host(),
@@ -257,9 +262,12 @@ pub fn synthesize_speech_wav(
     text: &str,
 ) -> Result<Vec<u8>, String> {
     let clean: String = text
-        .replace('*', "")
-        .replace('`', "")
-        .replace('#', "")
+        .replace(['*', '`', '#'], "")
+        .replace('\n', " ")
+        .chars()
+        // Keep printable ASCII so English TTS never stumbles over Malayalam Unicode.
+        .filter(|c| c.is_ascii() && !c.is_ascii_control())
+        .collect::<String>()
         .trim()
         .chars()
         .take(360)
@@ -282,6 +290,10 @@ pub fn synthesize_speech_wav(
                 let s = String::from_utf8_lossy(&bytes);
                 last_err = json::extract_error_message(&s)
                     .unwrap_or_else(|| format!("TTS error HTTP {}", status));
+                // Don't waste a retry on auth/terms errors.
+                if status == 400 || status == 401 || status == 403 {
+                    return Err(last_err);
+                }
             }
             Err(e) => {
                 last_err = e;
@@ -295,15 +307,21 @@ pub fn synthesize_speech_wav(
 }
 
 fn strip_think_tags(s: &str) -> String {
-    let mut text = s.trim();
-    if let Some(start) = text.find("<think>") {
-        if let Some(end) = text[start..].find("</think>") {
-            let after = text[start + end + "</think>".len()..].trim();
-            if !after.is_empty() {
-                text = after;
-            }
+    let mut stripped = String::with_capacity(s.len());
+    let mut rest = s.trim();
+    while let Some(start) = rest.find("<think>") {
+        stripped.push_str(&rest[..start]);
+        if let Some(end) = rest[start..].find("</think>") {
+            rest = &rest[start + end + "</think>".len()..];
+        } else {
+            // Unclosed <think> block: drop trailing internal reasoning.
+            rest = "";
+            break;
         }
     }
+    stripped.push_str(rest);
+
+    let text = stripped.trim();
     // Normalize smart punctuation to clean ASCII for crisp GDI speech bubbles & TTS.
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -316,4 +334,124 @@ fn strip_think_tags(s: &str) -> String {
         }
     }
     out
+}
+
+pub fn contains_malayalam(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0D00}'..='\u{0D7F}').contains(&c))
+}
+
+fn escape_xml_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Synthesizes natural human-like speech via Microsoft Azure AI Speech (Free F0: 500k chars/mo).
+/// Uses `ml-IN-SobhanaNeural` for Malayalam script and `en-IN-NeerjaExpressiveNeural` for Indian English/Manglish.
+pub fn synthesize_azure_tts_wav(
+    region: &str,
+    api_key: &str,
+    text: &str,
+) -> Result<Vec<u8>, String> {
+    let clean: String = text
+        .replace(['*', '`', '#'], "")
+        .replace('\n', " ")
+        .trim()
+        .chars()
+        .take(500)
+        .collect();
+    if clean.is_empty() {
+        return Err("Empty speech text".to_string());
+    }
+    let reg = if region.trim().is_empty() { "centralindia" } else { region.trim() };
+    let host = format!("{}.tts.speech.microsoft.com", reg);
+    let (lang, voice) = if contains_malayalam(&clean) {
+        ("ml-IN", "ml-IN-SobhanaNeural")
+    } else {
+        ("en-IN", "en-IN-NeerjaExpressiveNeural")
+    };
+    let ssml = format!(
+        "<speak version='1.0' xml:lang='{}'><voice xml:lang='{}' name='{}'>{}</voice></speak>",
+        lang,
+        lang,
+        voice,
+        escape_xml_text(&clean),
+    );
+    let (status, bytes) = http::post_azure_ssml_bytes(
+        &host,
+        "/cognitiveservices/v1",
+        api_key,
+        "riff-24khz-16bit-mono-pcm",
+        &ssml,
+    )?;
+    if status < 400 && bytes.len() >= 44 && &bytes[..4] == b"RIFF" {
+        Ok(bytes)
+    } else {
+        let msg = String::from_utf8_lossy(&bytes);
+        Err(format!("Azure TTS HTTP {}: {}", status, msg.trim()))
+    }
+}
+
+/// Unified TTS router: prefers Azure Neural TTS when an Azure key is configured,
+/// otherwise falls back to Groq Orpheus.
+pub fn synthesize_best_tts_wav(
+    provider: Provider,
+    groq_key: &str,
+    azure_key: Option<&str>,
+    azure_region: &str,
+    text: &str,
+) -> Result<Vec<u8>, String> {
+    if let Some(akey) = azure_key {
+        if !akey.trim().is_empty() {
+            match synthesize_azure_tts_wav(azure_region, akey.trim(), text) {
+                Ok(wav) => return Ok(wav),
+                Err(azure_err) => {
+                    // Fall back to Groq Orpheus if Azure temporarily fails.
+                    if let Ok(wav) = synthesize_speech_wav(provider, groq_key, text) {
+                        return Ok(wav);
+                    }
+                    return Err(azure_err);
+                }
+            }
+        }
+    }
+    synthesize_speech_wav(provider, groq_key, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_malayalam_and_escapes_ssml() {
+        assert!(contains_malayalam("നമസ്കാരം P!"));
+        assert!(!contains_malayalam("Hey P, enthaa scene?"));
+        assert_eq!(escape_xml_text("a & b < c > \"d\""), "a &amp; b &lt; c &gt; &quot;d&quot;");
+    }
+
+    #[test]
+    fn strips_single_multiple_and_unclosed_think_tags() {
+        assert_eq!(strip_think_tags("<think>hmm</think>Hey P!"), "Hey P!");
+        assert_eq!(strip_think_tags("<think>a</think>Hi <think>b</think>there"), "Hi there");
+        assert_eq!(strip_think_tags("Sure!<think>trailing thought"), "Sure!");
+        assert_eq!(strip_think_tags("I\u{2019}m here\u{2026}"), "I'm here...");
+    }
+
+    #[test]
+    fn extracts_action_tags_cleanly() {
+        let tags = extract_action_tags("Got it! [[MEM:name:Parvathy]] [[REM:120:stretch]] [[TASK:push code]]");
+        assert_eq!(tags.clean_text, "Got it!");
+        assert_eq!(tags.memories.len(), 1);
+        assert_eq!(tags.reminders, vec![(120, "stretch".to_string())]);
+        assert_eq!(tags.tasks, vec!["push code".to_string()]);
+    }
 }

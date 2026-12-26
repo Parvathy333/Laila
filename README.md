@@ -14,14 +14,16 @@
 ## Current Features
 
 - **Transparent layered Win32 overlay** (`WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) with per-pixel alpha click-through via `UpdateLayeredWindow` and `PerMonitorV2` DPI scaling.
-- **4-corner anchoring** (`TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`) — flips Laila, mic button, and speech bubble automatically so she never sits in the center of the workspace.
-- **Autonomous free-will actions** — brisk corner transitions, stretching, exercising, singing (with floating notes), power naps, and playful **peeking** (`GetLastInputInfo` after 2.5 min idle).
-- **Floating mic button + silence auto-stop (VAD)** — one click (or `Ctrl+Alt+Space`) opens the mic with adaptive noise-floor calibration and audio-reactive pulsing halo, prefers Bluetooth/Headset mics automatically, and auto-stops after silence.
-- **Groq AI integration (via native WinHTTP)**
-  - Chat: `qwen/qwen3.8-27b` (casual friend persona, English + light Manglish, understands English/Malayalam/Manglish).
-  - Speech-to-text: `whisper-large-v3` (`Auto`, `Malayalam (ml)`, or `English (en)` selectable in menu).
-  - Text-to-speech: `canopylabs/orpheus-v1-english` (`autumn` voice) played via chunk-aware WinMM `waveOut`, with retry + Windows SAPI fallback.
-  - **Modular `Provider` enum** in `src/ai.rs` ready to add Gemini / OpenRouter.
+- **Bottom-corner anchoring** (`BottomLeft`, `BottomRight`) — Laila patrols smoothly along the taskbar with cubic ease-in-out momentum, directional facing, and smooth cursor-tracking eyes.
+- **3D vinyl-toy chibi avatar & embedded app icon** — analytical 3D spherical shading (`fill_ellipse_3d`), framing bob hair, side bow, mood eyebrows, blush, sparkles, and a zero-dependency `build.rs` that embeds a multi-size `16/32/48/64` `.ico` icon into `laila.exe` and the system tray.
+- **Live Weather & Web Lookup (`src/web.rs`)** — zero-API-key on-demand weather (`wttr.in`) and factual lookup (DuckDuckGo Instant Answer + Wikipedia summary fallback).
+- **Windows Clock, Timer, Stopwatch & Calendar (`src/clock.rs`)** — launch native Windows 11 Clock (`ms-clock:`), run a monotonic stopwatch, trigger real Windows Notification Center toasts (`NIF_INFO`), and export reminders as `.ics` calendar events.
+- **Autonomous free-will actions** — bottom-corner strolls, stretching, exercising, singing (with floating notes), power naps, and playful **peeking** (`GetLastInputInfo` after 2.5 min idle).
+- **Floating mic button + silence auto-stop (VAD) + barge-in** — one click (or `Ctrl+Alt+Space`) opens the mic with in-place PCM auto-gain, 1.35s silence stop, 8s auto-cutoff, automatic `WAVE_MAPPER` fallback, and instant speech interruption when you click the mic mid-reply.
+- **Groq AI integration + optional Azure Neural TTS (via native WinHTTP)**
+  - Chat: `qwen/qwen3.8-27b` (warm English friend persona for Parvathy / P; understands Indian English, Malayalam & Manglish).
+  - Speech-to-text: `whisper-large-v3` with tailored Indian English, Malayalam, and balanced bilingual priming prompts.
+  - Text-to-speech: optional free-tier **Azure Neural TTS** (`ml-IN-SobhanaNeural` / `en-IN-NeerjaExpressiveNeural`), falling back cleanly to `canopylabs/orpheus-v1-english` (`autumn`) and Windows SAPI 5.
 - **DPAPI-encrypted secret store** (`src/secrets.rs`) — API keys are encrypted with Windows `CryptProtectData` to `%APPDATA%\Laila\groq.dpapi`. No plaintext keys ever touch disk.
 - **Persistent local memory & reminders** (`src/memory.rs`) — atomic UTF-8 files in `%APPDATA%\Laila\` (`memories.txt`, `tasks.txt`, `history.txt`). Supports both direct spoken/typed reminders and silent AI action tags (`[[MEM:...]]`, `[[REM:...]]`, `[[TASK:...]]`).
 - **Permission-gated Dev Assistant** (`src/dev.rs`) — native folder picker, explicit toggles for read-only file/Git access and allowlisted dev commands (`cargo check/test/build`, `git status/diff`, `npm test`), native `Yes/No` confirmation dialogs, secret-file blocking, and path-traversal protection.
@@ -34,16 +36,18 @@ src/
 ├── win32.rs      # Minimal Win32 FFI bindings (user32/gdi32/kernel32/shell32/advapi32/dwmapi)
 ├── canvas.rs     # Premultiplied-BGRA software buffer & anti-aliased SDF primitives
 ├── character.rs  # Procedural 2D character renderer, states & floating mic button
-├── bubble.rs     # Native GDI Segoe UI grayscale text rasterizer & speech bubble
+├── bubble.rs     # Cached native GDI Segoe UI grayscale text rasterizer & speech bubble
 ├── input.rs      # Floating chat input & password-masked API key box
-├── persona.rs    # Varied casual greetings, peek lines & offline commands
-├── config.rs     # Local preferences (%APPDATA%\Laila\config.txt)
+├── persona.rs    # Varied casual English greetings, peek lines & offline commands
+├── config.rs     # Local preferences (%APPDATA%\Laila\config.txt, atomic writes)
 ├── secrets.rs    # Windows DPAPI secret encryption/decryption
-├── http.rs       # Native WinHTTP HTTPS client (JSON & multipart WAV)
+├── http.rs       # Native WinHTTP HTTPS client (JSON, GET, SSML & multipart WAV)
 ├── json.rs       # Minimal JSON escape/parse helpers
-├── audio.rs      # Native WinMM mic recorder with adaptive RMS VAD & device picker
-├── tts.rs        # Chunk-aware WinMM waveOut WAV player + lazy SAPI 5 fallback
-├── ai.rs         # Groq chat/Whisper/Orpheus integration & action tag parser
+├── audio.rs      # Native WinMM mic recorder with auto-gain, adaptive RMS VAD & fallback
+├── tts.rs        # Zero-copy WinMM waveOut WAV player + resilient SAPI 5 fallback
+├── ai.rs         # Groq chat/Whisper/Orpheus + optional Azure Neural TTS & action tags
+├── clock.rs      # Native Windows Clock, stopwatch, local time & .ics reminder export
+├── web.rs        # Zero-key live weather (wttr.in) & web facts (DDG/Wikipedia)
 ├── memory.rs     # Persistent memories, tasks, reminders & conversation history
 ├── dev.rs        # Permission-gated folder/file/Git inspection & allowlisted commands
 └── app.rs        # Event-driven MsgWaitForMultipleObjectsEx loop, tray icon & menus

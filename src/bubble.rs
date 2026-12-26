@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -5,8 +6,18 @@ use crate::canvas::{Canvas, Color};
 use crate::win32::*;
 
 /// Native GDI grayscale text rasterizer using Segoe UI (zero external crates).
+/// Caches the last rasterized bubble mask so animating frames don't churn GDI fonts/DIBs.
 pub struct TextRenderer {
     hdc: HDC,
+    cache: RefCell<Option<CachedMask>>,
+}
+
+struct CachedMask {
+    text: String,
+    font_px: i32,
+    max_w: i32,
+    semibold: bool,
+    mask: GlyphMask,
 }
 
 pub struct GlyphMask {
@@ -18,7 +29,39 @@ pub struct GlyphMask {
 impl TextRenderer {
     pub fn new() -> Self {
         let hdc = unsafe { CreateCompatibleDC(ptr::null_mut()) };
-        Self { hdc }
+        Self {
+            hdc,
+            cache: RefCell::new(None),
+        }
+    }
+
+    pub fn with_mask<R>(
+        &self,
+        text: &str,
+        font_px: i32,
+        max_w: i32,
+        semibold: bool,
+        f: impl FnOnce(&GlyphMask) -> R,
+    ) -> R {
+        if let Some(ref c) = *self.cache.borrow() {
+            if c.font_px == font_px
+                && c.max_w == max_w
+                && c.semibold == semibold
+                && c.text == text
+            {
+                return f(&c.mask);
+            }
+        }
+        let mask = self.rasterize(text, font_px, max_w, semibold);
+        let result = f(&mask);
+        *self.cache.borrow_mut() = Some(CachedMask {
+            text: text.to_string(),
+            font_px,
+            max_w,
+            semibold,
+            mask,
+        });
+        result
     }
 
     pub fn rasterize(&self, text: &str, font_px: i32, max_w: i32, semibold: bool) -> GlyphMask {
@@ -136,80 +179,81 @@ pub fn draw_speech_bubble(
 ) {
     let font_px = (13.5 * scale).round() as i32;
     let max_text_w = (210.0 * scale).round() as i32;
-    let mask = tr.rasterize(text, font_px, max_text_w, false);
 
-    let pad_x = 12.0 * scale;
-    let pad_y = 8.0 * scale;
-    let radius = 11.0 * scale;
-    let tail_h = 8.0 * scale;
+    tr.with_mask(text, font_px, max_text_w, false, |mask| {
+        let pad_x = 12.0 * scale;
+        let pad_y = 8.0 * scale;
+        let radius = 11.0 * scale;
+        let tail_h = 8.0 * scale;
 
-    let bw = mask.w as f32 + pad_x * 2.0;
-    let bh = mask.h as f32 + pad_y * 2.0;
+        let bw = mask.w as f32 + pad_x * 2.0;
+        let bh = mask.h as f32 + pad_y * 2.0;
 
-    // Position bubble cleanly inside window depending on which corner Laila is in.
-    let bx = (anchor_x - bw * 0.5).clamp(4.0 * scale, (canvas.w as f32 - bw - 4.0 * scale).max(4.0 * scale));
-    let by = if below {
-        (anchor_y + tail_h).clamp(4.0 * scale, (canvas.h as f32 - bh - 4.0 * scale).max(4.0 * scale))
-    } else {
-        (anchor_y - bh - tail_h).max(4.0 * scale)
-    };
+        // Position bubble cleanly inside window depending on which corner Laila is in.
+        let bx = (anchor_x - bw * 0.5).clamp(4.0 * scale, (canvas.w as f32 - bw - 4.0 * scale).max(4.0 * scale));
+        let by = if below {
+            (anchor_y + tail_h).clamp(4.0 * scale, (canvas.h as f32 - bh - 4.0 * scale).max(4.0 * scale))
+        } else {
+            (anchor_y - bh - tail_h).max(4.0 * scale)
+        };
 
-    // Subtle soft drop shadow
-    canvas.fill_rounded_rect(
-        bx + 1.0 * scale,
-        by + 2.5 * scale,
-        bw,
-        bh,
-        radius,
-        Color::rgba(18, 22, 36, 40),
-    );
-
-    // Bubble fill + border
-    let fill = Color::rgba(252, 252, 255, 246);
-    let border = Color::rgba(126, 118, 214, 215);
-    canvas.fill_rounded_rect(bx, by, bw, bh, radius, fill);
-    canvas.stroke_rounded_rect(bx, by, bw, bh, radius, 1.5 * scale, border);
-
-    // Speech tail pointing toward Laila
-    let tx = anchor_x.clamp(bx + radius + 6.0 * scale, bx + bw - radius - 6.0 * scale);
-    if below {
-        let ty = by + 1.2 * scale;
-        canvas.fill_triangle(
-            tx - 6.0 * scale, ty,
-            tx + 6.0 * scale, ty,
-            tx + 1.0 * scale, ty - tail_h,
-            border,
+        // Subtle soft drop shadow
+        canvas.fill_rounded_rect(
+            bx + 1.0 * scale,
+            by + 2.5 * scale,
+            bw,
+            bh,
+            radius,
+            Color::rgba(18, 22, 36, 40),
         );
-        canvas.fill_triangle(
-            tx - 4.6 * scale, ty + 0.5 * scale,
-            tx + 4.6 * scale, ty + 0.5 * scale,
-            tx + 0.8 * scale, ty - tail_h + 2.0 * scale,
-            fill,
-        );
-    } else {
-        let ty = by + bh - 1.2 * scale;
-        canvas.fill_triangle(
-            tx - 6.0 * scale, ty,
-            tx + 6.0 * scale, ty,
-            tx + 1.5 * scale, ty + tail_h,
-            border,
-        );
-        canvas.fill_triangle(
-            tx - 4.6 * scale, ty - 0.5 * scale,
-            tx + 4.6 * scale, ty - 0.5 * scale,
-            tx + 1.2 * scale, ty + tail_h - 2.0 * scale,
-            fill,
-        );
-    }
 
-    // Crisp dark ink text
-    let ink = Color::rgb(36, 40, 56);
-    canvas.blit_alpha_mask(
-        (bx + pad_x).round() as i32,
-        (by + pad_y).round() as i32,
-        mask.w,
-        mask.h,
-        &mask.alpha,
-        ink,
-    );
+        // Bubble fill + border
+        let fill = Color::rgba(252, 252, 255, 246);
+        let border = Color::rgba(126, 118, 214, 215);
+        canvas.fill_rounded_rect(bx, by, bw, bh, radius, fill);
+        canvas.stroke_rounded_rect(bx, by, bw, bh, radius, 1.5 * scale, border);
+
+        // Speech tail pointing toward Laila
+        let tx = anchor_x.clamp(bx + radius + 6.0 * scale, bx + bw - radius - 6.0 * scale);
+        if below {
+            let ty = by + 1.2 * scale;
+            canvas.fill_triangle(
+                tx - 6.0 * scale, ty,
+                tx + 6.0 * scale, ty,
+                tx + 1.0 * scale, ty - tail_h,
+                border,
+            );
+            canvas.fill_triangle(
+                tx - 4.6 * scale, ty + 0.5 * scale,
+                tx + 4.6 * scale, ty + 0.5 * scale,
+                tx + 0.8 * scale, ty - tail_h + 2.0 * scale,
+                fill,
+            );
+        } else {
+            let ty = by + bh - 1.2 * scale;
+            canvas.fill_triangle(
+                tx - 6.0 * scale, ty,
+                tx + 6.0 * scale, ty,
+                tx + 1.5 * scale, ty + tail_h,
+                border,
+            );
+            canvas.fill_triangle(
+                tx - 4.6 * scale, ty - 0.5 * scale,
+                tx + 4.6 * scale, ty - 0.5 * scale,
+                tx + 1.2 * scale, ty + tail_h - 2.0 * scale,
+                fill,
+            );
+        }
+
+        // Crisp dark ink text
+        let ink = Color::rgb(36, 40, 56);
+        canvas.blit_alpha_mask(
+            (bx + pad_x).round() as i32,
+            (by + pad_y).round() as i32,
+            mask.w,
+            mask.h,
+            &mask.alpha,
+            ink,
+        );
+    });
 }

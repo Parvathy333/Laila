@@ -40,6 +40,7 @@ pub struct Config {
     pub personality: Personality,
     pub scale_factor: f32,
     pub groq_model: String,
+    pub azure_region: String, // e.g. "centralindia", "eastus"
     pub mic_device: String,   // "auto" or substring of device name
     pub speech_lang: String,  // "auto", "ml", or "en"
     pub hydration_mins: u32,  // 0 = off
@@ -53,10 +54,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            voice_enabled: false,
+            voice_enabled: true,
             personality: Personality::Direct,
             scale_factor: 1.35,
             groq_model: "qwen/qwen3.8-27b".to_string(),
+            azure_region: "centralindia".to_string(),
             mic_device: "auto".to_string(),
             speech_lang: "auto".to_string(),
             hydration_mins: 0,
@@ -98,6 +100,11 @@ impl Config {
                     "groq_model" => {
                         if !v.is_empty() && v != "llama-3.3-70b-versatile" {
                             cfg.groq_model = v.to_string();
+                        }
+                    }
+                    "azure_region" => {
+                        if !v.is_empty() {
+                            cfg.azure_region = v.to_ascii_lowercase();
                         }
                     }
                     "mic_device" => {
@@ -145,11 +152,12 @@ impl Config {
             let _ = fs::create_dir_all(parent);
         }
         let data = format!(
-            "# Laila companion preferences (no secrets stored here)\nvoice_enabled={}\npersonality={}\nscale_factor={:.2}\ngroq_model={}\nmic_device={}\nspeech_lang={}\nhydration_mins={}\nbreak_mins={}\nauto_life={}\nproject_dir={}\nperm_read={}\nperm_cmd={}\n",
+            "# Laila companion preferences (no secrets stored here)\nvoice_enabled={}\npersonality={}\nscale_factor={:.2}\ngroq_model={}\nazure_region={}\nmic_device={}\nspeech_lang={}\nhydration_mins={}\nbreak_mins={}\nauto_life={}\nproject_dir={}\nperm_read={}\nperm_cmd={}\n",
             self.voice_enabled,
             self.personality.as_str(),
             self.scale_factor,
             self.groq_model,
+            self.azure_region,
             self.mic_device,
             self.speech_lang,
             self.hydration_mins,
@@ -159,6 +167,6 @@ impl Config {
             self.perm_read,
             self.perm_cmd,
         );
-        let _ = fs::write(p, data);
+        crate::memory::atomic_write(&p, &data);
     }
 }
