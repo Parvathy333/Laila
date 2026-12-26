@@ -16,6 +16,7 @@ mod memory;
 mod persona;
 mod secrets;
 mod tts;
+mod vision;
 mod web;
 mod win32;
 

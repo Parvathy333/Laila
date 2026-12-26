@@ -220,6 +220,44 @@ pub fn chat(
     Ok(strip_think_tags(&raw))
 }
 
+/// Sends a one-shot screenshot (PNG base64) along with the active window title to Groq's multimodal model.
+pub fn chat_with_image(
+    provider: Provider,
+    api_key: &str,
+    model: &str,
+    personality: Personality,
+    extra_context: &str,
+    user_text: &str,
+    png_base64: &str,
+) -> Result<String, String> {
+    let mut sys = system_prompt(personality).to_string();
+    sys.push_str(
+        " You are currently looking at a one-shot screenshot the user explicitly shared with you. \
+         Briefly describe what they are doing or help with any visible task/error in 1 to 2 natural, helpful English sentences. \
+         If you notice a clear unfinished todo or reminder they asked to save, you may append `[[TASK:...]]`.",
+    );
+    if !extra_context.is_empty() {
+        sys.push_str(extra_context);
+    }
+    let data_url = format!("data:image/png;base64,{}", png_base64);
+    let body = format!(
+        "{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":{}}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":{}}}}}]}}],\"temperature\":0.6,\"max_tokens\":220}}",
+        json::escape_str(model),
+        json::escape_str(&sys),
+        json::escape_str(user_text),
+        json::escape_str(&data_url),
+    );
+    let resp = http::post_json(provider.host(), provider.chat_path(), api_key, &body)?;
+    if resp.status >= 400 {
+        let msg = json::extract_error_message(&resp.body)
+            .unwrap_or_else(|| format!("Vision error HTTP {}", resp.status));
+        return Err(msg);
+    }
+    let raw = json::extract_chat_content(&resp.body)
+        .ok_or_else(|| "Could not read vision reply".to_string())?;
+    Ok(strip_think_tags(&raw))
+}
+
 /// Transcribes 16 kHz mono WAV using Groq Whisper large-v3.
 /// `language` can be `"auto"`, `"ml"` (Malayalam), or `"en"` (English).
 pub fn transcribe_wav(

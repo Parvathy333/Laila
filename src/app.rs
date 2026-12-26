@@ -17,6 +17,7 @@ use crate::memory::{self, LocalAction, MemoryStore};
 use crate::persona;
 use crate::secrets;
 use crate::tts::Voice;
+use crate::vision;
 use crate::web;
 use crate::win32::*;
 
@@ -70,6 +71,7 @@ const MENU_CLOCK_SHOW_TIME: usize = 1091;
 const MENU_CLOCK_SW_TOGGLE: usize = 1092;
 const MENU_CLOCK_SW_RESET: usize = 1093;
 const MENU_CLOCK_EXPORT_ICS: usize = 1094;
+const MENU_LOOK_SCREEN: usize = 1096;
 
 const MAX_HISTORY_MSGS: usize = 12;
 const BASE_WIN_W: f32 = 324.0;
@@ -834,6 +836,10 @@ impl LailaApp {
         if self.try_dev_command(trimmed) {
             return;
         }
+        if vision::is_screen_query(trimmed) {
+            self.trigger_screen_vision(trimmed);
+            return;
+        }
         if let Some(ca) = clock::parse_clock_command(trimmed) {
             self.handle_clock_action(ca);
             return;
@@ -915,6 +921,101 @@ impl LailaApp {
             let extra = self.history.len() - MAX_HISTORY_MSGS;
             self.history.drain(0..extra);
         }
+    }
+
+    fn trigger_screen_vision(&mut self, user_prompt: &str) {
+        let Some(api_key) = secrets::load_key(self.provider.key_name()) else {
+            self.say("Save your Groq API key first — paste it in the box.", 5.0);
+            self.show_input(InputMode::ApiKey);
+            return;
+        };
+        let active_title = vision::active_window_title();
+        let label = if active_title.is_empty() || active_title == "Laila" {
+            "your primary screen".to_string()
+        } else {
+            format!("'{}'", truncate_chars(&active_title, 70))
+        };
+        let ok = dev::confirm_action(
+            self.hwnd,
+            "Laila — Look at Screen Once",
+            &format!(
+                "Capture one downscaled snapshot of {} and send it to Groq to see what you're doing?\n\n(No continuous capture; never stored on disk.)",
+                label
+            ),
+        );
+        if !ok {
+            self.say("No worries, I didn't look at your screen.", 3.5);
+            return;
+        }
+        let png_b64 = match vision::capture_screen_png_base64(512, 288) {
+            Ok(b) => b,
+            Err(e) => {
+                self.say(&format!("Screen capture failed: {}", e), 5.0);
+                return;
+            }
+        };
+
+        self.ai_busy = true;
+        let now = Instant::now();
+        self.state = CompanionState::Thinking;
+        self.state_started = now;
+        self.state_until = None;
+        self.bubble_text = Some("Looking at your screen…".to_string());
+        self.bubble_until = None;
+        self.dirty = true;
+
+        let tx = self.ai_tx.clone();
+        let hwnd_val = self.hwnd as isize;
+        let provider = self.provider;
+        let model = self.config.groq_model.clone();
+        let personality = self.config.personality;
+        let mut mem_ctx = self.memory.build_ai_context();
+        if !active_title.is_empty() && active_title != "Laila" {
+            mem_ctx.push_str(&format!("\nActive window title: {}\n", active_title));
+        }
+        let prompt = user_prompt.to_string();
+        let want_tts = self.config.voice_enabled;
+        let azure_key = secrets::load_key("azure_speech");
+        let azure_region = self.config.azure_region.clone();
+
+        std::thread::spawn(move || {
+            let reply = ai::chat_with_image(
+                provider,
+                &api_key,
+                &model,
+                personality,
+                &mem_ctx,
+                &prompt,
+                &png_b64,
+            );
+            let (wav_out, tts_err) = if want_tts {
+                if let Ok(ref ai_text) = reply {
+                    match ai::synthesize_best_tts_wav(
+                        provider,
+                        &api_key,
+                        azure_key.as_deref(),
+                        &azure_region,
+                        ai_text,
+                    ) {
+                        Ok(w) => (Some(w), None),
+                        Err(e) => (None, Some(e)),
+                    }
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
+            let _ = tx.send(WorkerResult::ChatReply {
+                user: prompt,
+                reply,
+                wav: wav_out,
+                tts_err,
+            });
+            unsafe {
+                PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+            }
+        });
     }
 
     fn handle_clock_action(&mut self, action: ClockAction) {
@@ -1201,7 +1302,11 @@ impl LailaApp {
                                 self.say("I didn't hear any speech — try speaking a little closer to the mic.", 4.5);
                                 continue;
                             }
-                            // Execute local clock / memory / reminder commands even when spoken by voice!
+                            // Execute local clock / screen / memory / reminder commands even when spoken by voice!
+                            if vision::is_screen_query(&user_text) {
+                                self.trigger_screen_vision(&user_text);
+                                continue;
+                            }
                             if let Some(ca) = clock::parse_clock_command(&user_text) {
                                 self.handle_clock_action(ca);
                                 continue;
@@ -1248,6 +1353,7 @@ impl LailaApp {
 
             append(menu, MENU_MIC_TOGGLE, "Talk by Voice (Ctrl+Alt+Space)", self.mic.is_recording());
             append(menu, MENU_TALK, "Type to Laila (Ctrl+Alt+L)", false);
+            append(menu, MENU_LOOK_SCREEN, "Look at My Screen Once…", false);
             append(menu, MENU_SAY_HELLO, "Say Hello", false);
             append(menu, MENU_WALK_IN, "Walk In Again", false);
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
@@ -1435,6 +1541,7 @@ impl LailaApp {
             match cmd {
                 MENU_MIC_TOGGLE => self.toggle_mic(),
                 MENU_TALK => self.show_input(InputMode::Chat),
+                MENU_LOOK_SCREEN => self.trigger_screen_vision("Look at my screen and tell me what I'm doing or what tasks you see."),
                 MENU_SAY_HELLO => {
                     let seed = self.rand_u32();
                     self.say(persona::greeting_varied(self.config.personality, seed), 4.5);
