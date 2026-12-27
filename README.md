@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/laila-hero-v3.svg" alt="Laila — Tiny Native Rust/Win32 AI Desktop Companion" width="100%" />
+  <img src="assets/laila-hero-v4.svg" alt="Laila — Tiny Native Rust/Win32 AI Desktop Companion" width="100%" />
 </p>
 
 <p align="center">
@@ -154,7 +154,7 @@ cargo build --release --offline
 
 ```text
 assets/
-├── laila-hero-v3.svg  # Festive New Year Light Fury vector hero banner (snow + fireworks)
+├── laila-hero-v4.svg  # Festive New Year Light Fury vector hero banner (snow + fireworks)
 src/
 ├── main.rs            # PerMonitorV2 DPI awareness & single-instance mutex
 ├── win32.rs           # Minimal Win32 FFI bindings
