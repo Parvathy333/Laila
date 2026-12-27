@@ -71,18 +71,21 @@ impl Img {
         }
     }
 
-    fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Rgba) {
-        let s = self.size as i32;
-        let avg = rx.min(ry);
-        for y in 0..s {
-            for x in 0..s {
-                let nx = (x as f32 + 0.5 - cx) / rx;
-                let ny = (y as f32 + 0.5 - cy) / ry;
-                let d = ((nx * nx + ny * ny).sqrt() - 1.0) * avg;
-                let cov = (0.5 - d).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    self.blend(x, y, c, cov);
-                }
+    // Rotated ellipses in a 64-unit design space keep the swept fins legible at tray size.
+    fn oval(&mut self, center: (f32, f32), radii: (f32, f32), angle: f32, color: Rgba) {
+        let unit = self.size as f32 / 64.;
+        let (sin, cos) = angle.sin_cos();
+        for y in 0..self.size as i32 {
+            for x in 0..self.size as i32 {
+                let dx = (x as f32 + 0.5) / unit - center.0;
+                let dy = (y as f32 + 0.5) / unit - center.1;
+                let d = ((dx * cos + dy * sin) / radii.0).hypot((dy * cos - dx * sin) / radii.1);
+                self.blend(
+                    x,
+                    y,
+                    color,
+                    (0.5 + (1. - d) * radii.0.min(radii.1) * unit).clamp(0., 1.),
+                );
             }
         }
     }
@@ -102,35 +105,6 @@ impl Img {
                 let cov = (0.5 - d).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     self.blend(px, py, c, cov);
-                }
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
-    fn triangle(&mut self, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, c: Rgba) {
-        let s = self.size as i32;
-        let edge = |x0: f32, y0: f32, x1: f32, y1: f32, px: f32, py: f32| {
-            (px - x0) * (y1 - y0) - (py - y0) * (x1 - x0)
-        };
-        let area = edge(ax, ay, bx, by, cx, cy);
-        if area.abs() < 0.001 {
-            return;
-        }
-        let sgn = area.signum();
-        let l0 = (bx - ax).hypot(by - ay).max(0.001);
-        let l1 = (cx - bx).hypot(cy - by).max(0.001);
-        let l2 = (ax - cx).hypot(ay - cy).max(0.001);
-        for y in 0..s {
-            for x in 0..s {
-                let px = x as f32 + 0.5;
-                let py = y as f32 + 0.5;
-                let d0 = edge(ax, ay, bx, by, px, py) * sgn / l0;
-                let d1 = edge(bx, by, cx, cy, px, py) * sgn / l1;
-                let d2 = edge(cx, cy, ax, ay, px, py) * sgn / l2;
-                let cov = (d0.min(d1).min(d2) + 0.5).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    self.blend(x, y, c, cov);
                 }
             }
         }
@@ -191,114 +165,62 @@ impl Img {
 fn render_laila_icon(size: u32) -> Img {
     let mut img = Img::new(size);
     let u = size as f32 / 64.0;
-    let cx = 32.0 * u;
-
-    // Soft rounded violet app badge
-    let bg_dark = Rgba::new(88, 72, 178, 255);
-    let bg_main = Rgba::new(122, 108, 218, 255);
-    let bg_hi = Rgba::new(158, 146, 242, 200);
-    let outline = Rgba::new(38, 40, 58, 255);
-    let face = Rgba::new(255, 252, 249, 255);
-    let ear_inner = Rgba::new(248, 162, 186, 255);
-    let cheek = Rgba::new(248, 146, 166, 195);
-    let scarf = Rgba::new(82, 186, 202, 255);
-    let scarf_hi = Rgba::new(146, 224, 234, 255);
-    let eye = Rgba::new(38, 41, 62, 255);
-    let white = Rgba::new(255, 255, 255, 255);
-
-    img.rounded_rect(2.0 * u, 2.0 * u, 60.0 * u, 60.0 * u, 16.0 * u, bg_dark);
-    img.rounded_rect(3.0 * u, 3.0 * u, 58.0 * u, 56.5 * u, 15.0 * u, bg_main);
-    img.ellipse(cx - 10.0 * u, 14.0 * u, 22.0 * u, 10.0 * u, bg_hi);
-
-    // Cute cat ears
-    img.triangle(
-        13.0 * u,
-        30.0 * u,
-        19.0 * u,
-        9.0 * u,
-        29.0 * u,
-        21.0 * u,
-        outline,
+    let pearl = Rgba::new(250, 253, 255, 255);
+    let frost = Rgba::new(200, 226, 255, 255);
+    let shade = Rgba::new(144, 179, 224, 255);
+    let ink = Rgba::new(10, 32, 69, 255);
+    img.rounded_rect(u, u, 62. * u, 62. * u, 16. * u, ink);
+    img.rounded_rect(
+        2. * u,
+        2. * u,
+        60. * u,
+        59. * u,
+        15. * u,
+        Rgba::new(38, 80, 145, 255),
     );
-    img.triangle(
-        15.8 * u,
-        28.0 * u,
-        19.5 * u,
-        13.5 * u,
-        26.8 * u,
-        21.5 * u,
-        white,
-    );
-    img.triangle(
-        17.8 * u,
-        26.0 * u,
-        19.8 * u,
-        17.5 * u,
-        24.4 * u,
-        22.0 * u,
-        ear_inner,
-    );
-
-    img.triangle(
-        51.0 * u,
-        30.0 * u,
-        45.0 * u,
-        9.0 * u,
-        35.0 * u,
-        21.0 * u,
-        outline,
-    );
-    img.triangle(
-        48.2 * u,
-        28.0 * u,
-        44.5 * u,
-        13.5 * u,
-        37.2 * u,
-        21.5 * u,
-        white,
-    );
-    img.triangle(
-        46.2 * u,
-        26.0 * u,
-        44.2 * u,
-        17.5 * u,
-        39.6 * u,
-        22.0 * u,
-        ear_inner,
-    );
-
-    // Head
-    img.ellipse(cx, 35.5 * u, 20.8 * u, 17.6 * u, outline);
-    img.ellipse(cx, 35.5 * u, 18.6 * u, 15.4 * u, face);
-
-    // Hair tuft
-    img.ellipse(cx, 23.0 * u, 13.5 * u, 5.2 * u, bg_main);
-    img.circle(24.5 * u, 25.0 * u, 4.2 * u, bg_main);
-    img.circle(39.5 * u, 25.0 * u, 4.2 * u, bg_main);
-    img.capsule(24.0 * u, 22.0 * u, 30.0 * u, 21.0 * u, 1.3 * u, bg_hi);
-
-    // Cheeks
-    img.ellipse(21.0 * u, 39.8 * u, 3.6 * u, 2.2 * u, cheek);
-    img.ellipse(43.0 * u, 39.8 * u, 3.6 * u, 2.2 * u, cheek);
-
-    // Eyes
-    for side in [-1.0_f32, 1.0_f32] {
-        let ex = cx + side * 7.6 * u;
-        let ey = 35.0 * u;
-        img.ellipse(ex, ey, 3.3 * u, 4.2 * u, eye);
-        img.ellipse(ex, ey + 1.4 * u, 1.9 * u, 1.3 * u, bg_hi);
-        img.circle(ex - 1.0 * u, ey - 1.4 * u, 1.25 * u, white);
+    img.oval((32., 30.), (29., 26.), 0., Rgba::new(69, 144, 202, 255));
+    for side in [-1., 1.] {
+        let x = |offset: f32| 32. + side * offset;
+        // Paired swept crests and smaller lateral fins.
+        img.oval((x(17.), 17.), (5.7, 13.7), side * 0.72, frost);
+        img.oval((x(17.), 17.), (3.4, 10.7), side * 0.72, shade);
+        img.oval((x(22.), 28.), (9.6, 4.4), -side * 0.57, pearl);
+        img.oval((x(23.), 38.), (7.5, 3.8), side * 0.18, frost);
     }
-
-    // Smile
-    img.capsule(29.0 * u, 41.2 * u, cx, 43.2 * u, 1.15 * u, eye);
-    img.capsule(cx, 43.2 * u, 35.0 * u, 41.2 * u, 1.15 * u, eye);
-
-    // Teal scarf collar
-    img.rounded_rect(17.5 * u, 49.0 * u, 29.0 * u, 8.2 * u, 4.1 * u, outline);
-    img.rounded_rect(19.2 * u, 50.6 * u, 25.6 * u, 5.0 * u, 2.5 * u, scarf);
-    img.rounded_rect(22.0 * u, 51.3 * u, 13.0 * u, 1.8 * u, 0.9 * u, scarf_hi);
-
+    img.oval((32., 35.), (24., 19.8), 0., shade);
+    img.oval((32., 33.), (23.8, 18.7), 0., frost);
+    img.oval((32., 31.), (22.4, 16.8), 0., pearl);
+    img.oval((32., 44.), (13.8, 8.1), 0., pearl);
+    for side in [-1., 1.] {
+        let x = |offset: f32| 32. + side * offset;
+        img.oval((x(12.), 34.), (8.9, 6.9), -side * 0.46, ink);
+        img.oval(
+            (x(12.), 34.6),
+            (7.1, 6.1),
+            -side * 0.46,
+            Rgba::new(39, 171, 244, 255),
+        );
+        img.oval(
+            (x(12.), 36.8),
+            (5.8, 3.7),
+            -side * 0.46,
+            Rgba::new(119, 239, 255, 255),
+        );
+        img.oval((x(10.8), 34.), (4.2, 5.8), -side * 0.24, ink);
+        img.circle((x(10.8) - 1.3) * u, 31.5 * u, 1.84 * u, pearl);
+        if size >= 32 {
+            img.oval((x(3.1), 42.), (1.25, 0.8), -side * 0.45, shade);
+            img.oval((x(4.2), 21.), (1.5, 2.6), side * 0.54, frost);
+            img.capsule(
+                32. * u,
+                47.7 * u,
+                x(6.) * u,
+                46.2 * u,
+                0.72 * u,
+                Rgba::new(73, 107, 155, 255),
+            );
+        }
+    }
     img
 }
 
