@@ -39,7 +39,7 @@ Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspir
 - **Drag & drop** — pick Laila up and drop her anywhere; she snaps smoothly back to the nearest bottom corner.
 - **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, **dynamic upward expansion** for long replies (never overlaps Laila or clips the taskbar), sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
 - **Thoughtful quiet mode** — spontaneous check-ins and peeks are **silent pop-up bubbles only** (voice plays strictly when you talk or type to her), with genuine active peek lines versus true 2.5+ min idle detection (`GetLastInputInfo`).
-- **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp multi-size `16/32/48/64` `.ico` right into `laila.exe` and the system tray.
+- **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp transparent floating **mini-Laila white dragon** `.ico` (`16/32/48/64`, glossy sky-blue eyes, rosy cheeks, tiny wings & paws) right into `laila.exe` and the system tray.
 
 <!-- Want to showcase a live screenshot? Drop it at assets/laila-screenshot.png and uncomment below:
 <p align="center">
