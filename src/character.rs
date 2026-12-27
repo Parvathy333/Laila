@@ -745,6 +745,9 @@ pub fn draw_laila(
     let (gl_x, gl_y) = rh(-3.2 * s, -9.2 * s);
     canvas.fill_ellipse(gl_x, gl_y, 8.8 * s, 3.0 * s, Color::rgba(255, 255, 255, 225));
 
+    // Cute cozy festive Santa cap (tilts & bounces with head_rot, leaves ear-nubs peeking out!)
+    draw_santa_cap(canvas, head_cx, head_cy, head_rot, s, dir);
+
     // Subtle cool-pink cheek blush (brighter during Headpat / Tickle)
     let blush_col = if matches!(state, CompanionState::Headpat | CompanionState::Tickle) {
         Color::rgba(250, 148, 184, 175)
@@ -1060,11 +1063,86 @@ fn draw_turn_around(
     canvas.fill_ellipse(head_cx, head_cy, hrx + 0.85 * s, hry + 0.85 * s, pal.body_lo);
     canvas.fill_ellipse_3d(head_cx, head_cy, hrx, hry, pal.body, pal.body_hi, pal.body_lo);
 
+    // Matching festive Santa cap on back-view turnaround!
+    draw_santa_cap(canvas, head_cx, head_cy, 0.0, s, dir);
+
     // Subtle sassy sparkle beside head when looking away
     let spx = head_cx - dir * 20.0 * s;
     let spy = head_cy - 10.0 * s;
     let pulse = ((t * 7.0).sin() * 0.5 + 0.5) * 1.4 * s;
     canvas.fill_circle(spx, spy, 1.4 * s + pulse, pal.eye_inner);
+}
+
+/// Cute festive red Santa cap perched between Laila's wide-spaced ear-nubs.
+/// Moves & rotates smoothly with her head pose!
+fn draw_santa_cap(canvas: &mut Canvas, head_cx: f32, head_cy: f32, head_rot: f32, s: f32, dir: f32) {
+    let rh = |ox: f32, oy: f32| -> (f32, f32) {
+        rot_pt(head_cx + ox, head_cy + oy, head_cx, head_cy, head_rot)
+    };
+    let red_main = Color::rgb(220, 44, 58);
+    let red_dark = Color::rgb(174, 28, 42);
+    let red_hi = Color::rgb(246, 92, 104);
+    let fluff = Color::rgb(252, 253, 255);
+    let fluff_lo = Color::rgb(214, 226, 244);
+
+    // Base brim slightly tilted jauntily
+    let (bl_x, bl_y) = rh(-11.8 * s, -12.2 * s);
+    let (br_x, br_y) = rh(11.8 * s, -11.4 * s);
+    let (peak_x, peak_y) = rh(-dir * 1.5 * s, -28.0 * s);
+    let (droop_x, droop_y) = rh(-dir * 13.5 * s, -23.0 * s);
+
+    // Soft velvet cone + drooping tail tip
+    canvas.fill_triangle(bl_x, bl_y, br_x, br_y, peak_x, peak_y, red_main);
+    canvas.fill_triangle(peak_x, peak_y, droop_x, droop_y, if dir > 0.0 { bl_x } else { br_x }, bl_y - 1.5 * s, red_dark);
+    canvas.draw_capsule(peak_x, peak_y, droop_x, droop_y, 3.6 * s, red_main);
+    // Warm top highlight stripe
+    let (hx0, hy0) = rh(0.0, -15.5 * s);
+    let (hx1, hy1) = rh(-dir * 1.2 * s, -24.5 * s);
+    canvas.draw_capsule(hx0, hy0, hx1, hy1, 1.8 * s, red_hi);
+
+    // Fluffy white scalloped trim band
+    for i in 0..7 {
+        let f = i as f32 / 6.0;
+        let ox = -12.0 * s + f * 24.0 * s;
+        let oy = -12.0 * s + (f - 0.5).abs() * 1.2 * s;
+        let (fx, fy) = rh(ox, oy);
+        canvas.fill_circle(fx, fy + 0.5 * s, 3.5 * s, fluff_lo);
+        canvas.fill_circle(fx, fy, 3.0 * s, fluff);
+    }
+
+    // Bouncy white pom-pom at the drooping tip
+    canvas.fill_circle(droop_x, droop_y + 0.6 * s, 4.3 * s, fluff_lo);
+    canvas.fill_circle(droop_x, droop_y, 3.8 * s, fluff);
+}
+
+/// Gentle drifting festive snowflakes around Laila (zero extra memory allocation!).
+pub fn draw_snowfall(canvas: &mut Canvas, cx: f32, foot_y: f32, s: f32, t: f32) {
+    let flake_count = 14;
+    for i in 0..flake_count {
+        let fi = i as f32;
+        // Spread evenly horizontally around Laila (-58..+58 scaled units)
+        let seed_x = ((fi * 37.0).sin() * 0.5) * 116.0 * s;
+        let speed = 0.22 + (i % 4) as f32 * 0.06;
+        let phase = (t * speed + fi * 0.19).fract();
+        let sway = (t * (1.2 + (i % 3) as f32 * 0.35) + fi * 1.7).sin() * (5.5 * s);
+        let fx = cx + seed_x + sway;
+        let fy = (foot_y - 96.0 * s) + phase * (98.0 * s);
+        let fade = (phase * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+        let r = (1.35 + (i % 3) as f32 * 0.65) * s;
+        let alpha = (fade * 215.0) as u8;
+        let col = if i % 3 == 0 {
+            Color::rgba(208, 236, 255, alpha)
+        } else {
+            Color::rgba(255, 255, 255, alpha)
+        };
+        canvas.fill_circle(fx, fy, r, col);
+        if i % 4 == 0 && r > 1.7 * s {
+            let arm = r * 1.45;
+            let sc = Color::rgba(232, 246, 255, (fade * 175.0) as u8);
+            canvas.draw_capsule(fx - arm, fy, fx + arm, fy, 0.45 * s, sc);
+            canvas.draw_capsule(fx, fy - arm, fx, fy + arm, 0.45 * s, sc);
+        }
+    }
 }
 
 /// Funny true taskbar peek: pure snow-white head, wide plump ear-nubs,

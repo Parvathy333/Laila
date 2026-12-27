@@ -8,7 +8,7 @@ use crate::ai::{self, Message, Provider};
 use crate::audio::{self, MicRecorder, VadStatus};
 use crate::bubble::{draw_speech_bubble, measure_bubble_height, TextRenderer};
 use crate::canvas::Canvas;
-use crate::character::{draw_laila, draw_mic_button, CompanionState, MicVisual, Palette};
+use crate::character::{draw_laila, draw_mic_button, draw_snowfall, CompanionState, MicVisual, Palette};
 use crate::clock::{self, ClockAction, RealStopwatch};
 use crate::config::{Config, Personality};
 use crate::dev;
@@ -269,6 +269,7 @@ pub struct LailaApp {
     bubble_text: Option<String>,
     bubble_until: Option<Instant>,
     pending_speech_bubble: Option<(String, f32)>,
+    snow_until: Option<Instant>,
 
     blink_active: bool,
     next_blink: Instant,
@@ -442,6 +443,7 @@ impl LailaApp {
                 bubble_text: None,
                 bubble_until: None,
                 pending_speech_bubble: None,
+                snow_until: Some(Instant::now() + Duration::from_secs(18)),
                 blink_active: false,
                 next_blink: now + Duration::from_secs(7),
                 blink_end: now,
@@ -888,6 +890,28 @@ impl LailaApp {
         }
 
         // Instant playful voice/text action commands (zero AI cost!).
+        if lower.contains("let it snow")
+            || lower.contains("make it snow")
+            || lower.contains("new year")
+            || lower.contains("christmas")
+            || lower == "snow"
+            || lower.contains("snowing")
+        {
+            let now = Instant::now();
+            self.snow_until = Some(now + Duration::from_secs(30));
+            self.state = CompanionState::Dancing;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(5000));
+            self.bubble_text = Some("Happy New Year, P! Let it snow!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(4500));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("stop snow") {
+            self.snow_until = None;
+            self.say_silent("Snow cleared!", 2.5);
+            return;
+        }
         if lower.contains("turn around")
             || lower.contains("turn back")
             || lower.contains("face back")
@@ -2808,6 +2832,10 @@ impl LailaApp {
             &self.palette,
         );
 
+        if self.snow_until.is_some_and(|u| now < u) {
+            draw_snowfall(&mut self.canvas, char_cx, char_foot_y, char_scale, t);
+        }
+
         if let Some(ref text) = self.bubble_text {
             let anchor_x = if self.corner.is_left() {
                 char_cx + 12.0 * self.scale
@@ -3050,6 +3078,10 @@ impl LailaApp {
                 }
             }
 
+            if self.snow_until.is_some_and(|u| now >= u) {
+                self.snow_until = None;
+                self.dirty = true;
+            }
             if let Some(until) = self.bubble_until {
                 if now >= until {
                     if self.voice.is_playing() {
@@ -3085,6 +3117,7 @@ impl LailaApp {
 
             let animating = self.mic.is_recording()
                 || self.requests.deadline.is_some()
+                || self.snow_until.is_some_and(|u| now < u)
                 || matches!(
                     self.state,
                     CompanionState::Walking
@@ -3170,6 +3203,9 @@ impl LailaApp {
                 };
                 if let Some(u) = self.bubble_until {
                     wait = wait.min(u.saturating_duration_since(now));
+                }
+                if let Some(u) = self.snow_until {
+                    wait = wait.min(Duration::from_millis(42)).min(u.saturating_duration_since(now));
                 }
                 if let Some(u) = self.state_until.filter(|_| !self.dragging) {
                     wait = wait.min(u.saturating_duration_since(now));
