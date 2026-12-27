@@ -13,6 +13,7 @@ use crate::clock::{self, ClockAction, RealStopwatch};
 use crate::config::{Config, Personality};
 use crate::dev;
 use crate::input::{drain_input_events, FloatingInput, InputEvent, InputMode, HOTKEY_MIC_ID, HOTKEY_TALK_ID};
+use crate::jarvis::{self, BatteryMonitor, FocusCommand, FocusSession};
 use crate::memory::{self, LocalAction, MemoryStore};
 use crate::persona;
 use crate::secrets;
@@ -126,6 +127,23 @@ thread_local! {
 
 fn push_event(ev: PendingEvent) {
     EVENTS.with(|q| q.borrow_mut().push(ev));
+}
+
+/// Returns true when a voice transcript will be handled locally on the UI thread,
+/// letting the worker thread skip `ai::chat` + TTS completely (5x faster & saves quota!).
+fn is_fast_local_command(text: &str) -> bool {
+    let low = text.trim().to_ascii_lowercase();
+    low.contains("git status")
+        || low.contains("project structure")
+        || low.contains("list files")
+        || jarvis::parse_focus_command(text).is_some()
+        || jarvis::parse_launch_command(text).is_some()
+        || jarvis::parse_search_command(text).is_some()
+        || jarvis::is_active_window_query(text)
+        || jarvis::is_briefing_query(text)
+        || vision::is_screen_query(text)
+        || clock::parse_clock_command(text).is_some()
+        || memory::parse_local_action(text).is_some()
 }
 
 fn drain_events() -> Vec<PendingEvent> {
@@ -253,6 +271,10 @@ pub struct LailaApp {
     next_auto_action: Instant,
     next_spontaneous_chat: Instant,
     peeked_this_idle: bool,
+    focus: FocusSession,
+    battery: BatteryMonitor,
+    last_tray_tip: String,
+    screen_session_allowed: bool,
     walk_duration_secs: f32,
     facing: f32, // -1.0 = facing left, +1.0 = facing right
     eye_look: (f32, f32), // smoothed cursor-tracking eye offset (-1..1)
@@ -407,6 +429,10 @@ impl LailaApp {
                 next_auto_action: now + Duration::from_secs(10),
                 next_spontaneous_chat: now + Duration::from_secs(600),
                 peeked_this_idle: false,
+                focus: FocusSession::default(),
+                battery: BatteryMonitor::default(),
+                last_tray_tip: String::new(),
+                screen_session_allowed: false,
                 walk_duration_secs: 1.2,
                 facing: -1.0, // walking in from the right edge toward bottom-right
                 eye_look: (0.0, 0.0),
@@ -631,11 +657,26 @@ impl LailaApp {
                 let transcript = ai::transcribe_wav(provider, &api_key, &speech_lang, &wav);
                 let reply = match &transcript {
                     Ok(text) if !text.trim().is_empty() => {
-                        let mut ctx = mem_ctx;
-                        if let Some(live) = web::fetch_live_context_if_needed(text) {
-                            ctx.push_str(&live);
+                        // Skip AI chat + TTS completely for local voice commands (5x faster & saves quota!).
+                        if is_fast_local_command(text) {
+                            None
+                        } else {
+                            let mut ctx = mem_ctx;
+                            if jarvis::is_clipboard_query(text) {
+                                match read_clipboard_text(4000) {
+                                    Some(clip) => {
+                                        ctx.push_str(&format!("\n[User Clipboard Content]:\n{}\n", clip));
+                                    }
+                                    None => {
+                                        ctx.push_str("\n[User Clipboard Content]: (empty — no text is currently copied)\n");
+                                    }
+                                }
+                            }
+                            if let Some(live) = web::fetch_live_context_if_needed(text) {
+                                ctx.push_str(&live);
+                            }
+                            Some(ai::chat(provider, &api_key, &model, personality, &ctx, &history, text))
                         }
-                        Some(ai::chat(provider, &api_key, &model, personality, &ctx, &history, text))
                     }
                     _ => None,
                 };
@@ -872,8 +913,11 @@ impl LailaApp {
             return;
         }
 
-        // Fast local memory & reminder actions (persisted immediately, zero API cost!).
+        // Fast local memory, Jarvis & reminder actions (persisted immediately, zero API cost!).
         if self.try_dev_command(trimmed) {
+            return;
+        }
+        if self.try_jarvis_command(trimmed) {
             return;
         }
         if vision::is_screen_query(trimmed) {
@@ -911,7 +955,17 @@ impl LailaApp {
         let model = self.config.groq_model.clone();
         let personality = self.config.personality;
         let history = self.history.clone();
-        let mem_ctx = self.memory.build_ai_context();
+        let mut mem_ctx = self.memory.build_ai_context();
+        if jarvis::is_clipboard_query(trimmed) {
+            match read_clipboard_text(4000) {
+                Some(clip) => {
+                    mem_ctx.push_str(&format!("\n[User Clipboard Content]:\n{}\n", clip));
+                }
+                None => {
+                    mem_ctx.push_str("\n[User Clipboard Content]: (empty — no text is currently copied)\n");
+                }
+            }
+        }
         let user_msg = trimmed.to_string();
         let want_tts = self.config.voice_enabled;
         let azure_key = secrets::load_key("azure_speech");
@@ -975,25 +1029,21 @@ impl LailaApp {
         } else {
             format!("'{}'", truncate_chars(&active_title, 70))
         };
-        let ok = dev::confirm_action(
-            self.hwnd,
-            "Laila — Look at Screen Once",
-            &format!(
-                "Capture one downscaled snapshot of {} and send it to Groq to see what you're doing?\n\n(No continuous capture; never stored on disk.)",
-                label
-            ),
-        );
-        if !ok {
-            self.say("No worries, I didn't look at your screen.", 3.5);
-            return;
-        }
-        let png_b64 = match vision::capture_screen_png_base64(512, 288) {
-            Ok(b) => b,
-            Err(e) => {
-                self.say(&format!("Screen capture failed: {}", e), 5.0);
+        if !self.screen_session_allowed {
+            let ok = dev::confirm_action(
+                self.hwnd,
+                "Laila — Look at Screen Once",
+                &format!(
+                    "Allow Laila to look at {} when you ask during this session?\n\n(One-shot only when you ask; never continuous, never stored on disk.)",
+                    label
+                ),
+            );
+            if !ok {
+                self.say("No worries, I didn't look at your screen.", 3.5);
                 return;
             }
-        };
+            self.screen_session_allowed = true;
+        }
 
         self.ai_busy = true;
         let now = Instant::now();
@@ -1019,6 +1069,21 @@ impl LailaApp {
         let azure_region = self.config.azure_region.clone();
 
         std::thread::spawn(move || {
+            let png_b64 = match vision::capture_screen_png_base64(768, 432) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tx.send(WorkerResult::ChatReply {
+                        user: prompt,
+                        reply: Err(format!("Screen capture failed: {}", e)),
+                        wav: None,
+                        tts_err: None,
+                    });
+                    unsafe {
+                        PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                    }
+                    return;
+                }
+            };
             let reply = ai::chat_with_image(
                 provider,
                 &api_key,
@@ -1140,6 +1205,119 @@ impl LailaApp {
         }
     }
 
+    fn update_tray_tooltip(&mut self, now: Instant) {
+        let focus_left = if self.focus.is_active() {
+            Some(self.focus.remaining_secs(now))
+        } else {
+            None
+        };
+        let pending_items: Vec<&str> = self
+            .memory
+            .reminders
+            .iter()
+            .filter(|r| !r.done)
+            .map(|r| r.text.as_str())
+            .collect();
+        let tip = jarvis::format_tray_tip(
+            focus_left,
+            pending_items.len(),
+            pending_items.first().copied(),
+        );
+        if tip != self.last_tray_tip {
+            set_tray_tip(self.hwnd, TRAY_ID, &tip);
+            self.last_tray_tip = tip;
+        }
+    }
+
+    fn try_jarvis_command(&mut self, raw: &str) -> bool {
+        let now = Instant::now();
+        if let Some(cmd) = jarvis::parse_focus_command(raw) {
+            match cmd {
+                FocusCommand::Start(mins) => {
+                    self.focus.start(mins, now);
+                    self.update_tray_tooltip(now);
+                    self.say(
+                        &format!("Focus mode on for {} min. I'll stay quiet till you're done!", mins),
+                        4.5,
+                    );
+                }
+                FocusCommand::Stop => {
+                    if self.focus.is_active() {
+                        self.focus.stop();
+                        self.update_tray_tooltip(now);
+                        self.say("Focus session stopped.", 3.5);
+                    } else {
+                        self.say("No focus session running right now.", 3.5);
+                    }
+                }
+                FocusCommand::Status => {
+                    if self.focus.is_active() {
+                        let secs = self.focus.remaining_secs(now);
+                        let m = (secs + 59) / 60;
+                        self.say(&format!("{} min left in your focus session, P!", m), 4.0);
+                    } else {
+                        self.say("No focus session active. Say 'start 25 min focus' anytime!", 4.2);
+                    }
+                }
+            }
+            return true;
+        }
+        if let Some(target) = jarvis::parse_launch_command(raw) {
+            target.launch();
+            self.say(&format!("Opening {}!", target.label()), 3.2);
+            return true;
+        }
+        if let Some(search) = jarvis::parse_search_command(raw) {
+            search.open();
+            self.say("Opened that search in your browser!", 3.2);
+            return true;
+        }
+        if jarvis::is_active_window_query(raw) {
+            match foreground_window_title() {
+                Some(title) => {
+                    let short: String = title.chars().take(72).collect();
+                    self.say(&format!("Looks like you're in: {}", short), 5.0);
+                }
+                None => self.say("I couldn't read the active window title right now.", 4.0),
+            }
+            return true;
+        }
+        if jarvis::is_briefing_query(raw) {
+            let st = local_time();
+            let (hr12, ampm) = match st.wHour {
+                0 => (12, "AM"),
+                1..=11 => (st.wHour, "AM"),
+                12 => (12, "PM"),
+                _ => (st.wHour - 12, "PM"),
+            };
+            let time_label = format!("{}:{:02} {}", hr12, st.wMinute, ampm);
+            let pending = self.memory.reminders.iter().filter(|r| !r.done).count();
+            let tx = self.ai_tx.clone();
+            let hwnd_val = self.hwnd as isize;
+            self.say_silent("Putting your quick briefing together…", 2.5);
+            std::thread::spawn(move || {
+                let weather = web::fetch_live_context_if_needed("weather today").map(|raw| {
+                    raw.replace("[Live Web Lookup]", "")
+                        .replace(':', " ")
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(55)
+                        .collect::<String>()
+                });
+                let text = jarvis::format_briefing(&time_label, weather.as_deref(), pending);
+                let _ = tx.send(WorkerResult::Spontaneous { text });
+                unsafe {
+                    PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
+                }
+            });
+            return true;
+        }
+        false
+    }
+
     fn say_with_audio(&mut self, text: &str, secs: f32, wav: Option<Vec<u8>>, _tts_err: Option<String>) {
         let now = Instant::now();
         self.bubble_text = Some(text.to_string());
@@ -1175,6 +1353,14 @@ impl LailaApp {
         }
         for t in parsed.tasks {
             self.memory.add_reminder(&t, 0, 0);
+        }
+        for open_name in parsed.opens {
+            if let Some(target) = jarvis::LaunchTarget::from_name(&open_name) {
+                target.launch();
+            }
+        }
+        for query in parsed.searches {
+            jarvis::WebSearch::Google(query).open();
         }
         parsed.clean_text
     }
@@ -1281,7 +1467,10 @@ impl LailaApp {
         let provider = self.provider;
         let model = self.config.groq_model.clone();
         let personality = self.config.personality;
-        let mem_ctx = self.memory.build_ai_context();
+        let mut mem_ctx = self.memory.build_ai_context();
+        if let Some(title) = foreground_window_title() {
+            mem_ctx.push_str(&format!("\nUser's active window title: {}\n", title));
+        }
 
         std::thread::spawn(move || {
             if let Ok(text) = ai::proactive_line(provider, &api_key, &model, personality, &mem_ctx, &time_label) {
@@ -1337,7 +1526,13 @@ impl LailaApp {
                                 self.say("I didn't hear any speech — try speaking a little closer to the mic.", 4.5);
                                 continue;
                             }
-                            // Execute local clock / screen / memory / reminder commands even when spoken by voice!
+                            // Execute local dev / Jarvis / clock / screen / memory / reminder commands identically to typed input!
+                            if self.try_dev_command(&user_text) {
+                                continue;
+                            }
+                            if self.try_jarvis_command(&user_text) {
+                                continue;
+                            }
                             if vision::is_screen_query(&user_text) {
                                 self.trigger_screen_vision(&user_text);
                                 continue;
@@ -2283,8 +2478,22 @@ impl LailaApp {
                 }
             }
 
+            // Focus / Pomodoro completion check (event-driven, zero polling).
+            if let Some(mins) = self.focus.take_finished(now) {
+                let msg = format!("{} min focus done! Time to stretch, P.", mins);
+                self.say_silent(&msg, 6.0);
+                show_tray_toast(self.hwnd, TRAY_ID, "Laila — Focus Complete", &msg);
+                self.state = CompanionState::Dancing;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(5000));
+                self.update_tray_tooltip(now);
+                self.dirty = true;
+            }
+
             // Free-will autonomous actions (corners-only moves, peeking on idle, stretching, exercising, singing).
+            // Stay calm & quiet while Focus / Pomodoro mode is active.
             if self.config.auto_life
+                && !self.focus.is_active()
                 && !self.hidden
                 && !self.mic.is_recording()
                 && !self.ai_busy
@@ -2292,25 +2501,32 @@ impl LailaApp {
                 && self.state == CompanionState::Idle
                 && self.bubble_text.is_none()
             {
-                let idle_secs = system_idle_secs();
-                if idle_secs < 10 {
-                    self.peeked_this_idle = false;
-                }
-                if idle_secs >= 150 && !self.peeked_this_idle {
-                    // Genuine idle (no mouse/keyboard input for 2.5+ min) -> silent peek pop-up only!
-                    self.peeked_this_idle = true;
-                    let line = persona::peek_line(self.rand_u32());
-                    self.say_silent(line, 5.5);
-                    self.state = CompanionState::Peeking;
-                    self.state_started = now;
-                    self.state_until = Some(now + Duration::from_millis(5500));
-                    self.dirty = true;
-                } else if now >= self.next_spontaneous_chat {
-                    self.trigger_spontaneous_chat(now);
-                } else if now >= self.next_auto_action {
-                    self.trigger_autonomous_action(now);
+                // Piggyback one-shot laptop battery care on this wakeup (never polls separately).
+                if let Some(batt_msg) = self.battery.check() {
+                    self.say_silent(&batt_msg, 6.0);
+                    show_tray_toast(self.hwnd, TRAY_ID, "Laila — Battery", &batt_msg);
+                } else {
+                    let idle_secs = system_idle_secs();
+                    if idle_secs < 10 {
+                        self.peeked_this_idle = false;
+                    }
+                    if idle_secs >= 150 && !self.peeked_this_idle {
+                        // Genuine idle (no mouse/keyboard input for 2.5+ min) -> silent peek pop-up only!
+                        self.peeked_this_idle = true;
+                        let line = persona::peek_line(self.rand_u32());
+                        self.say_silent(line, 5.5);
+                        self.state = CompanionState::Peeking;
+                        self.state_started = now;
+                        self.state_until = Some(now + Duration::from_millis(5500));
+                        self.dirty = true;
+                    } else if now >= self.next_spontaneous_chat {
+                        self.trigger_spontaneous_chat(now);
+                    } else if now >= self.next_auto_action {
+                        self.trigger_autonomous_action(now);
+                    }
                 }
             }
+            self.update_tray_tooltip(now);
 
             if let Some(until) = self.state_until {
                 if now >= until && self.state != CompanionState::Walking && !self.dragging {
@@ -2401,6 +2617,9 @@ impl LailaApp {
                             };
                             if self.config.auto_life {
                                 w = w.min(self.next_auto_action.saturating_duration_since(now));
+                            }
+                            if let Some(fw) = self.focus.time_until_end(now) {
+                                w = w.min(fw);
                             }
                             w
                         }

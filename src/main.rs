@@ -11,6 +11,7 @@ mod config;
 mod dev;
 mod http;
 mod input;
+mod jarvis;
 mod json;
 mod memory;
 mod persona;
@@ -20,7 +21,20 @@ mod vision;
 mod web;
 mod win32;
 
+fn install_crash_logger() {
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let dir = std::path::PathBuf::from(appdata).join("Laila");
+            let _ = std::fs::create_dir_all(&dir);
+            let path = dir.join("crash.log");
+            let msg = format!("[{}] PANIC: {}\n", memory::now_unix(), info);
+            let _ = std::fs::write(path, msg);
+        }
+    }));
+}
+
 fn main() {
+    install_crash_logger();
     // Enable Per-Monitor V2 DPI awareness before any window is created.
     win32::enable_per_monitor_dpi_v2();
 

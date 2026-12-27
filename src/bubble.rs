@@ -250,8 +250,14 @@ pub fn draw_speech_bubble(
         );
         canvas.stroke_rounded_rect(bx, by, bw, draw_bh, radius, 1.3 * scale, border);
 
-        // Speech tail pointing toward Laila
-        let tx = anchor_x.clamp(bx + radius + 6.0 * scale, bx + bw - radius - 6.0 * scale);
+        // Speech tail pointing toward Laila (never panic when bubble is narrower than 2*(radius+6)).
+        let tx_min = bx + radius + 6.0 * scale;
+        let tx_max = bx + bw - radius - 6.0 * scale;
+        let tx = if tx_min <= tx_max {
+            anchor_x.clamp(tx_min, tx_max)
+        } else {
+            bx + bw * 0.5
+        };
         if below {
             let ty = by + 1.0 * scale;
             canvas.fill_triangle(
@@ -285,7 +291,8 @@ pub fn draw_speech_bubble(
         // Crisp dark slate ink text (clipped vertically to never bleed past the card bottom)
         let ink = Color::rgb(32, 42, 64);
         let max_text_rows = ((draw_bh - pad_y * 2.0).max(1.0).floor() as u32).min(mask.h);
-        let alpha_slice = &mask.alpha[..(max_text_rows * mask.w) as usize];
+        let max_len = (max_text_rows as usize).saturating_mul(mask.w as usize).min(mask.alpha.len());
+        let alpha_slice = &mask.alpha[..max_len];
         canvas.blit_alpha_mask(
             (bx + pad_x).round() as i32,
             (by + pad_y).round() as i32,

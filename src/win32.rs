@@ -483,10 +483,25 @@ pub fn open_folder(path: &std::path::Path) {
     }
 }
 
-/// Opens a Windows URI scheme (like `ms-clock:`) or file (like `.ics`) with the default app.
+/// Opens a Windows executable, URI scheme (like `ms-clock:`), folder, or file safely.
+/// Uses `Command::spawn` for plain `.exe` / CLI apps (avoids blocking/COM issues with `ShellExecuteW`)
+/// and falls back to `ShellExecuteW` for URLs, folders, and `ms-` URI schemes.
 pub fn open_uri(uri: &str) {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let is_exe = trimmed.to_ascii_lowercase().ends_with(".exe")
+        || trimmed.eq_ignore_ascii_case("code");
+    if is_exe {
+        let exe = trimmed.to_string();
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new(&exe).spawn();
+        });
+        return;
+    }
     let op = wide_null("open");
-    let target = wide_null(uri);
+    let target = wide_null(trimmed);
     unsafe {
         ShellExecuteW(ptr::null_mut(), op.as_ptr(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOW);
     }
@@ -514,6 +529,133 @@ pub fn show_tray_toast(hwnd: HWND, tray_id: UINT, title: &str, body: &str) {
             nid.szInfo[bn - 1] = 0;
         }
         Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+    }
+}
+
+/// Updates Laila's system tray hover tooltip (`NIF_TIP`) without touching balloon state.
+pub fn set_tray_tip(hwnd: HWND, tray_id: UINT, tip: &str) {
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+        nid.hWnd = hwnd;
+        nid.uID = tray_id;
+        nid.uFlags = NIF_TIP;
+        let wt = wide_null(tip);
+        let n = wt.len().min(nid.szTip.len());
+        nid.szTip[..n].copy_from_slice(&wt[..n]);
+        if !nid.szTip.is_empty() && n == nid.szTip.len() {
+            nid.szTip[n - 1] = 0;
+        }
+        Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+    }
+}
+
+const CF_UNICODETEXT: UINT = 13;
+
+#[repr(C)]
+pub struct SYSTEM_POWER_STATUS {
+    pub ACLineStatus: u8,
+    pub BatteryFlag: u8,
+    pub BatteryLifePercent: u8,
+    pub SystemStatusFlag: u8,
+    pub BatteryLifeTime: DWORD,
+    pub BatteryFullLifeTime: DWORD,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
+    fn GlobalLock(hMem: HANDLE) -> *mut std::ffi::c_void;
+    fn GlobalUnlock(hMem: HANDLE) -> BOOL;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn OpenClipboard(hWndNewOwner: HWND) -> BOOL;
+    fn CloseClipboard() -> BOOL;
+    fn GetClipboardData(uFormat: UINT) -> HANDLE;
+    fn GetForegroundWindow() -> HWND;
+}
+
+/// Returns `(percent, plugged_in)` from Windows power status when a battery is present.
+pub fn battery_status() -> Option<(u8, bool)> {
+    unsafe {
+        let mut st = std::mem::zeroed::<SYSTEM_POWER_STATUS>();
+        if GetSystemPowerStatus(&mut st) == 0 {
+            return None;
+        }
+        // 128 = no system battery, 255 = unknown charge percentage.
+        if st.BatteryFlag == 128 || st.BatteryLifePercent > 100 {
+            return None;
+        }
+        Some((st.BatteryLifePercent, st.ACLineStatus == 1))
+    }
+}
+
+/// Reads plain Unicode text from the clipboard strictly on demand (never polls).
+/// Retries briefly if another app (browser/IDE/Clipboard History) holds the lock.
+pub fn read_clipboard_text(max_chars: usize) -> Option<String> {
+    unsafe {
+        let mut opened = false;
+        for attempt in 0..3 {
+            if OpenClipboard(ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            if attempt < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
+        if !opened {
+            return None;
+        }
+        let h = GetClipboardData(CF_UNICODETEXT);
+        let result = if h.is_null() {
+            None
+        } else {
+            let p = GlobalLock(h) as *const u16;
+            if p.is_null() {
+                None
+            } else {
+                let mut len = 0usize;
+                let cap = max_chars.saturating_mul(2).min(16_384);
+                while len < cap && *p.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(p, len);
+                let s = String::from_utf16_lossy(slice);
+                GlobalUnlock(h);
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.chars().take(max_chars).collect())
+                }
+            }
+        };
+        CloseClipboard();
+        result
+    }
+}
+
+/// Returns the active foreground window title (title only, zero screenshots, on-demand).
+pub fn foreground_window_title() -> Option<String> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if n <= 0 {
+            return None;
+        }
+        let s = String::from_utf16_lossy(&buf[..n as usize]).trim().to_string();
+        if s.is_empty() || s.eq_ignore_ascii_case("laila") {
+            None
+        } else {
+            Some(s)
+        }
     }
 }
 

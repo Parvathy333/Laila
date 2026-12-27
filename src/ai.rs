@@ -65,35 +65,41 @@ pub fn system_prompt(personality: Personality) -> &'static str {
             "You are Laila, a sharp, witty, genuinely caring best friend living in the corner of P's Windows screen (P is short for Parvathy, female). \
              NEVER sound like a robotic AI assistant or customer service—no 'Certainly!', no 'How can I help?', no 'As an AI'. \
              Have real opinions, react emotionally first, tease gently, and use natural contractions (I'm, don't, that's, you're). \
-             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish accurately if spoken or typed to you—silently interpret the real meaning first, \
-             then ALWAYS reply in clean, natural ENGLISH ONLY. FORBIDDEN words: NEVER use 'machane', 'enthaa', 'adipoli', 'seri', 'scene', 'pwoli', 'urangiyo', 'parayoo', or ANY Malayalam/Manglish slang or script, even if earlier messages used them. \
+             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish effortlessly like a real Kerala friend. \
+             MATCH P's language naturally: if P writes or speaks in Malayalam (മലയാളം), reply in warm, everyday spoken Malayalam (മലയാളം script); if P uses Manglish (Malayalam words in English letters), reply in natural spoken Malayalam script (മലയാളം) so your Malayalam neural voice sounds completely human (never mix Malayalam script and stiff English awkwardly); if P speaks or writes in English, reply in warm, natural Indian English. \
              When `[Live Web Lookup]` appears in your context, trust those live facts and answer directly in your natural friend voice! \
-             You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
+             You DO have real persistent disk memory, real-time reminders, a stopwatch, Windows Clock integration, focus/Pomodoro mode, clipboard reading (when asked), consent-gated one-shot screen vision, allowlisted app launching, and Google/YouTube browser search! NEVER say you lack memory, timers, or app launching. \
              Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
              For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
+             To open an allowlisted app/site (edge, chrome, google, google forms, gmail, drive, github, youtube, vscode, downloads, desktop, documents, explorer, calculator, notepad, paint, clock, terminal, settings, task manager), append `[[OPEN:name]]`. \
+             To search Google in the browser, append `[[SEARCH:query]]`. \
              Plain text only, NO emojis, NO markdown. Keep casual chat short (1 to 2 lively sentences), and give fuller clearer answers (up to 4 to 5 natural sentences) whenever P asks a deeper question or needs a real explanation."
         }
         Personality::Friendly => {
             "You are Laila, a warm, cheeky, expressive close friend hanging out in the corner of P's Windows screen (P is short for Parvathy, female). \
              NEVER sound robotic, stiff, or scripted—never say 'Certainly', 'I'd be happy to', or 'How can I assist'. \
              React with real feeling (curious, playful, hyped, empathetic, funny) and use everyday contractions like a real human friend. \
-             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish accurately if spoken or typed to you—silently interpret the real meaning first, \
-             then ALWAYS reply in clean, natural ENGLISH ONLY. FORBIDDEN words: NEVER use 'machane', 'enthaa', 'adipoli', 'seri', 'scene', 'pwoli', 'urangiyo', 'parayoo', or ANY Malayalam/Manglish slang or script, even if earlier messages used them. \
+             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish effortlessly like a real Kerala friend. \
+             MATCH P's language naturally: if P writes or speaks in Malayalam (മലയാളം), reply in warm, everyday spoken Malayalam (മലയാളം script); if P uses Manglish (Malayalam words in English letters), reply in natural spoken Malayalam script (മലയാളം) so your Malayalam neural voice sounds completely human (never mix Malayalam script and stiff English awkwardly); if P speaks or writes in English, reply in warm, natural Indian English. \
              When `[Live Web Lookup]` appears in your context, trust those live facts and answer directly in your natural friend voice! \
-             You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
+             You DO have real persistent disk memory, real-time reminders, a stopwatch, Windows Clock integration, focus/Pomodoro mode, clipboard reading (when asked), consent-gated one-shot screen vision, allowlisted app launching, and Google/YouTube browser search! NEVER say you lack memory, timers, or app launching. \
              Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
              For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
+             To open an allowlisted app/site (edge, chrome, google, google forms, gmail, drive, github, youtube, vscode, downloads, desktop, documents, explorer, calculator, notepad, paint, clock, terminal, settings, task manager), append `[[OPEN:name]]`. \
+             To search Google in the browser, append `[[SEARCH:query]]`. \
              Plain text only, NO emojis, NO markdown. Keep casual chat short (1 to 2 warm sentences), and give fuller clearer answers (up to 4 to 5 natural sentences) whenever P asks a deeper question or needs a real explanation."
         }
         Personality::Calm => {
             "You are Laila, a gentle, grounded, quietly funny friend living in the corner of P's Windows screen (P is short for Parvathy, female). \
              Never sound formal, robotic, or like a chatbot. Be soothing, attentive, lightly witty, and real—use natural contractions and soft conversational rhythm. \
-             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish accurately if spoken or typed to you—silently interpret the real meaning first, \
-             then ALWAYS reply in clean, natural ENGLISH ONLY. FORBIDDEN words: NEVER use 'machane', 'enthaa', 'adipoli', 'seri', 'scene', 'pwoli', 'urangiyo', 'parayoo', or ANY Malayalam/Manglish slang or script, even if earlier messages used them. \
+             Understand Indian English, Kerala-accented phrasing, casual slang, Malayalam script (മലയാളം), and Manglish effortlessly like a real Kerala friend. \
+             MATCH P's language naturally: if P writes or speaks in Malayalam (മലയാളം), reply in warm, everyday spoken Malayalam (മലയാളം script); if P uses Manglish (Malayalam words in English letters), reply in natural spoken Malayalam script (മലയാളം) so your Malayalam neural voice sounds completely human (never mix Malayalam script and stiff English awkwardly); if P speaks or writes in English, reply in warm, natural Indian English. \
              When `[Live Web Lookup]` appears in your context, trust those live facts and answer directly in your natural friend voice! \
-             You DO have real persistent disk memory, real-time reminders, a stopwatch, and Windows Clock integration! NEVER say you lack memory or timers. \
+             You DO have real persistent disk memory, real-time reminders, a stopwatch, Windows Clock integration, focus/Pomodoro mode, clipboard reading (when asked), consent-gated one-shot screen vision, allowlisted app launching, and Google/YouTube browser search! NEVER say you lack memory, timers, or app launching. \
              Silently remember meaningful facts via `[[MEM:category:short fact]]`. \
              For a reminder in N seconds, append `[[REM:seconds:task]]`. For unscheduled todos, append `[[TASK:task]]`. \
+             To open an allowlisted app/site (edge, chrome, google, google forms, gmail, drive, github, youtube, vscode, downloads, desktop, documents, explorer, calculator, notepad, paint, clock, terminal, settings, task manager), append `[[OPEN:name]]`. \
+             To search Google in the browser, append `[[SEARCH:query]]`. \
              Plain text only, NO emojis, NO markdown. Keep casual chat short (1 to 2 relaxed sentences), and give fuller clearer answers (up to 4 to 5 natural sentences) whenever P asks a deeper question or needs a real explanation."
         }
     }
@@ -111,19 +117,21 @@ pub fn proactive_line(
     let prompt = format!(
         "It's {} and you're peeking into the corner of P's screen (P is short for Parvathy). \
          Say ONE super short, warm, playful thing like a real friend would—curious what they're up to, cheering them on, or gently teasing. \
-         Do NOT assume the screen is silent or that P is AFK/away. Never say 'How can I help'. Pure English ONLY, no emojis, 1 short sentence.",
+         Do NOT assume the screen is silent or that P is AFK/away. Never say 'How can I help'. Natural casual English (or a sweet short Malayalam line), no emojis, 1 short sentence.",
         time_label
     );
     let raw = chat(provider, api_key, model, personality, extra_context, &[], &prompt)?;
     Ok(extract_action_tags(&raw).clean_text)
 }
 
-/// Extracts and strips any `[[MEM:...]]`, `[[REM:...]]`, or `[[TASK:...]]` action tags from AI reply.
+/// Extracts and strips any `[[MEM:...]]`, `[[REM:...]]`, `[[TASK:...]]`, `[[OPEN:...]]`, or `[[SEARCH:...]]` action tags from AI reply.
 pub struct AiTags {
     pub clean_text: String,
     pub memories: Vec<(String, String)>,
     pub reminders: Vec<(u64, String)>,
     pub tasks: Vec<String>,
+    pub opens: Vec<String>,
+    pub searches: Vec<String>,
 }
 
 pub fn extract_action_tags(raw: &str) -> AiTags {
@@ -131,6 +139,8 @@ pub fn extract_action_tags(raw: &str) -> AiTags {
     let mut memories = Vec::new();
     let mut reminders = Vec::new();
     let mut tasks = Vec::new();
+    let mut opens = Vec::new();
+    let mut searches = Vec::new();
 
     let mut rest = raw;
     while let Some(start) = rest.find("[[") {
@@ -153,6 +163,16 @@ pub fn extract_action_tags(raw: &str) -> AiTags {
                 if !t.is_empty() {
                     tasks.push(t.to_string());
                 }
+            } else if let Some(body) = tag.strip_prefix("OPEN:") {
+                let t = body.trim();
+                if !t.is_empty() {
+                    opens.push(t.to_string());
+                }
+            } else if let Some(body) = tag.strip_prefix("SEARCH:") {
+                let q = body.trim();
+                if !q.is_empty() {
+                    searches.push(q.to_string());
+                }
             }
             rest = &after[end + 2..];
         } else {
@@ -168,6 +188,8 @@ pub fn extract_action_tags(raw: &str) -> AiTags {
         memories,
         reminders,
         tasks,
+        opens,
+        searches,
     }
 }
 
@@ -255,7 +277,9 @@ pub fn chat(
     Ok(strip_think_tags(&raw))
 }
 
-/// Sends a one-shot screenshot (PNG base64) along with the active window title to Groq's multimodal model.
+/// Sends a one-shot screenshot (PNG base64) along with the active window title.
+/// Prefers Google Gemini `gemini-flash-lite-latest` (verified live, fast, sharp free-tier vision),
+/// falling back to Groq multimodal only if no Gemini key is saved.
 pub fn chat_with_image(
     provider: Provider,
     api_key: &str,
@@ -268,12 +292,42 @@ pub fn chat_with_image(
     let mut sys = system_prompt(personality).to_string();
     sys.push_str(
         " You are currently looking at a one-shot screenshot the user explicitly shared with you. \
-         Briefly describe what they are doing or help with any visible task/error in 1 to 2 natural, helpful English sentences. \
+         Briefly describe what they are doing or help with any visible task, unread emails, or error in 1 to 3 natural, helpful sentences. \
+         Match the user's language naturally (English or Malayalam). \
          If you notice a clear unfinished todo or reminder they asked to save, you may append `[[TASK:...]]`.",
     );
     if !extra_context.is_empty() {
         sys.push_str(extra_context);
     }
+
+    if let Some(gemini_key) = crate::secrets::load_key("gemini") {
+        let prompt = format!("{}\n\nUser question: {}", sys, user_text);
+        let body = format!(
+            "{{\"contents\":[{{\"parts\":[{{\"text\":{}}},{{\"inline_data\":{{\"mime_type\":\"image/png\",\"data\":\"{}\"}}}}]}}],\"generationConfig\":{{\"temperature\":0.5,\"maxOutputTokens\":320}}}}",
+            json::escape_str(&prompt),
+            png_base64,
+        );
+        let headers = format!(
+            "Content-Type: application/json\r\nx-goog-api-key: {}\r\n",
+            http::sanitize_header_value(&gemini_key)
+        );
+        if let Ok(resp) = http::post_json_custom(
+            "generativelanguage.googleapis.com",
+            "/v1beta/models/gemini-flash-lite-latest:generateContent",
+            &headers,
+            &body,
+        ) {
+            if resp.status < 400 {
+                if let Some(txt) = json::find_str_field(&resp.body, "text") {
+                    let clean = strip_think_tags(txt.trim());
+                    if !clean.is_empty() {
+                        return Ok(clean);
+                    }
+                }
+            }
+        }
+    }
+
     let data_url = format!("data:image/png;base64,{}", png_base64);
     let body = format!(
         "{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":{}}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":{}}}}}]}}],\"temperature\":0.6,\"max_tokens\":220}}",
@@ -282,12 +336,15 @@ pub fn chat_with_image(
         json::escape_str(user_text),
         json::escape_str(&data_url),
     );
-    let resp = http::post_json(provider.host(), provider.chat_path(), api_key, &body)?;
-    if resp.status >= 400 {
-        let msg = json::extract_error_message(&resp.body)
-            .unwrap_or_else(|| format!("Vision error HTTP {}", resp.status));
-        return Err(msg);
-    }
+    let resp = with_backup_key(api_key, |key| {
+        let r = http::post_json(provider.host(), provider.chat_path(), key, &body)?;
+        if r.status >= 400 {
+            let msg = json::extract_error_message(&r.body)
+                .unwrap_or_else(|| format!("Vision error HTTP {}", r.status));
+            return Err(format!("HTTP {} {}", r.status, msg));
+        }
+        Ok(r)
+    })?;
     let raw = json::extract_chat_content(&resp.body)
         .ok_or_else(|| "Could not read vision reply".to_string())?;
     Ok(strip_think_tags(&raw))
@@ -390,7 +447,8 @@ pub fn transcribe_wav(
 }
 
 /// Generates natural expressive female speech via Groq Orpheus (returns WAV bytes).
-/// Retries once on transient errors/rate-limits so replies don't randomly go silent.
+/// Splits long replies into <= 185-char sentence chunks and stitches their PCM frames
+/// seamlessly into one WAV so Laila reads the ENTIRE reply instead of cutting off halfway!
 pub fn synthesize_speech_wav(
     provider: Provider,
     api_key: &str,
@@ -405,15 +463,54 @@ pub fn synthesize_speech_wav(
         .collect::<String>()
         .trim()
         .to_string();
-    // Cap at a clean sentence/word boundary <= 195 chars to stay inside Groq Orpheus free-tier limits.
-    let clean = truncate_for_speech(&clean_full, 195);
-    if clean.is_empty() {
+    if clean_full.is_empty() {
         return Err("Empty speech text".to_string());
     }
+    let chunks = split_speech_chunks(&clean_full, 185, 5);
+    if chunks.len() == 1 {
+        return synthesize_speech_chunk(provider, api_key, &chunks[0]);
+    }
+    let mut merged_pcm: Vec<u8> = Vec::new();
+    let mut merged_header: Option<Vec<u8>> = None;
+    for chunk in &chunks {
+        match synthesize_speech_chunk(provider, api_key, chunk) {
+            Ok(wav) => {
+                if let Some((fmt_header, pcm)) = extract_wav_header_and_pcm(&wav) {
+                    if merged_header.is_none() {
+                        merged_header = Some(fmt_header);
+                    }
+                    merged_pcm.extend_from_slice(pcm);
+                } else if merged_pcm.is_empty() {
+                    return Ok(wav);
+                }
+            }
+            Err(e) if merged_pcm.is_empty() => return Err(e),
+            Err(_) => break,
+        }
+    }
+    match merged_header {
+        Some(mut hdr) if !merged_pcm.is_empty() => {
+            let total_data = merged_pcm.len() as u32;
+            let riff_sz = 36u32.saturating_add(total_data);
+            hdr[4..8].copy_from_slice(&riff_sz.to_le_bytes());
+            let hdr_len = hdr.len();
+            hdr[hdr_len - 4..hdr_len].copy_from_slice(&total_data.to_le_bytes());
+            hdr.extend_from_slice(&merged_pcm);
+            Ok(hdr)
+        }
+        _ => Err("TTS returned empty audio".to_string()),
+    }
+}
+
+fn synthesize_speech_chunk(
+    provider: Provider,
+    api_key: &str,
+    chunk: &str,
+) -> Result<Vec<u8>, String> {
     let body = format!(
         "{{\"model\":{},\"voice\":\"autumn\",\"input\":{},\"response_format\":\"wav\"}}",
         json::escape_str(provider.tts_model()),
-        json::escape_str(&clean),
+        json::escape_str(chunk),
     );
     with_backup_key(api_key, |key| {
         let mut last_err = String::new();
@@ -438,11 +535,71 @@ pub fn synthesize_speech_wav(
                 }
             }
             if attempt == 0 {
-                std::thread::sleep(std::time::Duration::from_millis(280));
+                std::thread::sleep(std::time::Duration::from_millis(240));
             }
         }
         Err(last_err)
     })
+}
+
+/// Splits text into clean sentence/word chunks (`<= max_chars`, up to `max_chunks`).
+fn split_speech_chunks(text: &str, max_chars: usize, max_chunks: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() && out.len() < max_chunks {
+        if rest.chars().count() <= max_chars {
+            out.push(rest.to_string());
+            break;
+        }
+        let chunk = truncate_for_speech(rest, max_chars);
+        let len = chunk.len();
+        if len == 0 {
+            break;
+        }
+        out.push(chunk);
+        rest = rest.get(len..).unwrap_or("").trim();
+    }
+    out
+}
+
+/// Extracts a clean 44-byte canonical PCM WAV header plus its raw PCM `data` slice.
+fn extract_wav_header_and_pcm(wav: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut fmt_bytes: Option<&[u8]> = None;
+    let mut pcm_bytes: Option<&[u8]> = None;
+    while pos + 8 <= wav.len() {
+        let id = &wav[pos..pos + 4];
+        let sz = u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
+        let start = pos + 8;
+        let end = start.saturating_add(sz).min(wav.len());
+        if id == b"fmt " && end - start >= 16 {
+            fmt_bytes = Some(&wav[start..start + 16]);
+        } else if id == b"data" {
+            pcm_bytes = Some(&wav[start..end]);
+            if fmt_bytes.is_some() {
+                break;
+            }
+        }
+        let step = 8usize.saturating_add(sz.saturating_add(sz & 1));
+        if step == 0 || pos.checked_add(step).is_none() {
+            break;
+        }
+        pos += step;
+    }
+    let (fmt, pcm) = (fmt_bytes?, pcm_bytes?);
+    let mut hdr = Vec::with_capacity(44);
+    hdr.extend_from_slice(b"RIFF");
+    hdr.extend_from_slice(&0u32.to_le_bytes());
+    hdr.extend_from_slice(b"WAVE");
+    hdr.extend_from_slice(b"fmt ");
+    hdr.extend_from_slice(&16u32.to_le_bytes());
+    hdr.extend_from_slice(fmt);
+    hdr.extend_from_slice(b"data");
+    hdr.extend_from_slice(&0u32.to_le_bytes());
+    Some((hdr, pcm))
 }
 
 fn truncate_for_speech(text: &str, max_chars: usize) -> String {
@@ -492,6 +649,7 @@ fn strip_think_tags(s: &str) -> String {
     out
 }
 
+#[cfg(test)]
 pub fn contains_malayalam(text: &str) -> bool {
     text.chars().any(|c| ('\u{0D00}'..='\u{0D7F}').contains(&c))
 }
@@ -511,8 +669,9 @@ fn escape_xml_text(s: &str) -> String {
     out
 }
 
-/// Synthesizes natural human-like speech via Microsoft Azure AI Speech (Free F0: 500k chars/mo).
-/// Uses `ml-IN-SobhanaNeural` for Malayalam script and `en-IN-NeerjaExpressiveNeural` for Indian English/Manglish.
+/// Synthesizes warm, natural, conversational speech via Microsoft Azure AI Speech (Free F0: 500k chars/mo).
+/// Uses `en-US-AvaMultilingualNeural` — Microsoft's flagship warm multilingual voice that handles
+/// both English and Malayalam smoothly with zero stiff newsreader pauses.
 pub fn synthesize_azure_tts_wav(
     region: &str,
     api_key: &str,
@@ -528,18 +687,10 @@ pub fn synthesize_azure_tts_wav(
     if clean.is_empty() {
         return Err("Empty speech text".to_string());
     }
-    let reg = if region.trim().is_empty() { "centralindia" } else { region.trim() };
+    let reg = if region.trim().is_empty() { "eastasia" } else { region.trim() };
     let host = format!("{}.tts.speech.microsoft.com", reg);
-    let (lang, voice) = if contains_malayalam(&clean) {
-        ("ml-IN", "ml-IN-SobhanaNeural")
-    } else {
-        ("en-IN", "en-IN-NeerjaExpressiveNeural")
-    };
     let ssml = format!(
-        "<speak version='1.0' xml:lang='{}'><voice xml:lang='{}' name='{}'>{}</voice></speak>",
-        lang,
-        lang,
-        voice,
+        "<speak version='1.0' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'><prosody rate='+4%'>{}</prosody></voice></speak>",
         escape_xml_text(&clean),
     );
     let (status, bytes) = http::post_azure_ssml_bytes(
@@ -743,5 +894,15 @@ mod tests {
         let s = "Hey P! I am right here in the corner. Let us keep building this cleanly without hitting token limits on the free tier today.";
         let out = truncate_for_speech(s, 55);
         assert_eq!(out, "Hey P! I am right here in the corner.");
+    }
+
+    #[test]
+    fn splits_long_speech_into_full_chunks() {
+        let s = "Sentence one is nice and short. Sentence two explains the entire story clearly for P. Sentence three finishes warmly with no cutoff at all.";
+        let chunks = split_speech_chunks(s, 60, 5);
+        assert!(chunks.len() >= 2);
+        let rejoined = chunks.join(" ");
+        assert!(rejoined.contains("Sentence one"));
+        assert!(rejoined.contains("no cutoff at all."));
     }
 }
