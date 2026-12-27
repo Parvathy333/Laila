@@ -306,7 +306,7 @@ pub fn transcribe_gemini_wav(
         _ => "The speaker may speak Indian English (Kerala accent), Malayalam, or mixed Manglish with casual slang (like yaar, bro, machane, enthaa, scene, seri, adipoli, kinda, gonna). Proper names include Parvathy, P, Laila, Kochi, Kerala. Transcribe every word faithfully.",
     };
     let instruction = format!(
-        "You are a precise speech-to-text transcriber. Listen carefully to the entire audio, including long sentences and natural pauses. Output ONLY the exact spoken words—no quotes, no labels, no commentary, no markdown. {}",
+        "You are a precise speech-to-text transcriber. Listen carefully to the entire audio, including long sentences and natural pauses. Output ONLY the exact spoken words—no quotes, no labels, no commentary, no markdown. If there is only silence, breathing, or background noise with no clear speech, output an empty response. {}",
         lang_hint
     );
     let b64 = crate::vision::base64_encode(wav_bytes);
@@ -319,56 +319,44 @@ pub fn transcribe_gemini_wav(
         "Content-Type: application/json\r\nx-goog-api-key: {}\r\n",
         http::sanitize_header_value(gemini_key)
     );
-    // Try fast live `gemini-flash-lite-latest` first (verified working on Free tier),
-    // then `gemini-3.8-flash` before falling back to Groq Whisper.
-    let mut last_err = String::new();
-    for model_path in [
+    // Use fast live `gemini-flash-lite-latest` only; skip `gemini-3.8-flash` (times out 20s+)
+    // and fall straight back to Groq `whisper-large-v3` on any error or empty result.
+    let resp = http::post_json_custom(
+        "generativelanguage.googleapis.com",
         "/v1beta/models/gemini-flash-lite-latest:generateContent",
-        "/v1beta/models/gemini-3.8-flash:generateContent",
-    ] {
-        match http::post_json_custom(
-            "generativelanguage.googleapis.com",
-            model_path,
-            &headers,
-            &body,
-        ) {
-            Ok(resp) if resp.status < 400 => {
-                if let Some(txt) = json::find_str_field(&resp.body, "text") {
-                    let clean = txt.trim().to_string();
-                    if !clean.is_empty() {
-                        return Ok(clean);
-                    }
-                }
-            }
-            Ok(resp) => {
-                last_err = json::extract_error_message(&resp.body)
-                    .unwrap_or_else(|| format!("Gemini STT HTTP {}", resp.status));
-            }
-            Err(e) => {
-                last_err = e;
-            }
+        &headers,
+        &body,
+    )?;
+    if resp.status >= 400 {
+        let msg = json::extract_error_message(&resp.body)
+            .unwrap_or_else(|| format!("Gemini STT HTTP {}", resp.status));
+        return Err(msg);
+    }
+    if let Some(txt) = json::find_str_field(&resp.body, "text") {
+        let clean = txt.trim().to_string();
+        if !clean.is_empty() {
+            return Ok(clean);
         }
     }
-    Err(if last_err.is_empty() {
-        "Could not read Gemini transcript".to_string()
-    } else {
-        last_err
-    })
+    Err("Could not read Gemini transcript".to_string())
 }
 
-/// Transcribes 16 kHz mono WAV: prefers Google Gemini Free-tier (if saved) for
-/// superior Malayalam/Manglish/Indian English accuracy, then falls back seamlessly
-/// to Groq Whisper large-v3.
+/// Transcribes 16 kHz mono WAV:
+/// - For explicit English (`en`), uses fast dedicated Groq `whisper-large-v3` first.
+/// - For Malayalam (`ml`) or `auto`, tries Google Gemini Free-tier (`gemini-flash-lite-latest`)
+///   first and falls back seamlessly to Groq `whisper-large-v3`.
 pub fn transcribe_wav(
     provider: Provider,
     api_key: &str,
     language: &str,
     wav_bytes: &[u8],
 ) -> Result<String, String> {
-    if let Some(gemini_key) = crate::secrets::load_key("gemini") {
-        if let Ok(text) = transcribe_gemini_wav(&gemini_key, language, wav_bytes) {
-            if !text.trim().is_empty() {
-                return Ok(text);
+    if language != "en" {
+        if let Some(gemini_key) = crate::secrets::load_key("gemini") {
+            if let Ok(text) = transcribe_gemini_wav(&gemini_key, language, wav_bytes) {
+                if !text.trim().is_empty() {
+                    return Ok(text);
+                }
             }
         }
     }

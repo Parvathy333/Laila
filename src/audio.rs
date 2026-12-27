@@ -20,10 +20,10 @@ const BITS_PER_SAMPLE: u16 = 16;
 const MAX_RECORD_SECS: u32 = 45;
 
 // Calibration & silence-detection timings (relaxed for natural speech on Bluetooth & laptop mics)
-const WARMUP_DURATION: Duration = Duration::from_millis(120);
-const CALIBRATION_DURATION: Duration = Duration::from_millis(320);
-const SILENCE_STOP_DURATION: Duration = Duration::from_millis(1800);
-const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(10);
+const WARMUP_DURATION: Duration = Duration::from_millis(280);
+const CALIBRATION_DURATION: Duration = Duration::from_millis(520);
+const SILENCE_STOP_DURATION: Duration = Duration::from_millis(2200);
+const NO_SPEECH_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_UTTERANCE_DURATION: Duration = Duration::from_secs(40);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -315,9 +315,6 @@ impl MicRecorder {
                 }
             } else if rms >= self.silence_threshold {
                 self.last_speech_at = now;
-            } else {
-                // Gently adapt noise threshold upward if room hum sits right below speech.
-                self.silence_threshold = self.silence_threshold.max(rms * 1.15).min(240.0);
             }
         }
 

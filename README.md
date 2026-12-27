@@ -57,9 +57,9 @@ Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspir
 ## 🧠 Features
 
 ### 🎙️ Voice & Natural Speech
-- **One-click talking** — click the frosted mic dot beside Laila or press `Ctrl + Alt + Space`. No need to click again to stop: **adaptive RMS silence detection** stops automatically when you finish speaking (`1.8 s` silence, up to `40 s` utterance).
+- **One-click talking** — click the frosted mic dot beside Laila or press `Ctrl + Alt + Space`. No need to click again to stop: **adaptive RMS silence detection** stops automatically when you finish speaking (`2.2 s` natural pause window, `280 ms` Bluetooth warm-up, up to `40 s` utterance).
 - **Bluetooth & headset smart select** — prefers Bluetooth/headset microphones automatically (with a `Microphone` picker submenu).
-- **Multilingual understanding** — Google **Gemini free-tier STT** (`gemini-flash-lite-latest`, tuned for Indian English, Malayalam & Manglish) with automatic fallback to Groq `whisper-large-v3`.
+- **Multilingual understanding** — dedicated **Groq `whisper-large-v3`** for fast English capture, and **Google Gemini free-tier STT** (`gemini-flash-lite-latest`, tuned for Indian English, Malayalam & Manglish) with automatic fallback to Groq `whisper-large-v3` for Malayalam / Auto mode.
 - **Expressive neural voice only** — Google **Gemini TTS** (`gemini-3.8-flash-lite-tts` / `Aoede`, with a **5-minute HTTP 429 cooldown** circuit breaker so replies never stall), automatic failover to **Groq Orpheus (`autumn`)** across both primary & backup keys (clean sentence-boundary truncation `≤ 195` chars), and **zero robotic Windows SAPI 5 fallback**—if neural TTS is temporarily rate-limited, Laila shows the bubble quietly instead. Played through a chunk-aware native WinMM `waveOut` player.
 
 ### 💬 AI Brain & Reliability
