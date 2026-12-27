@@ -10,28 +10,23 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Platform: Windows 11 x64" />
   <img src="https://img.shields.io/badge/Language-Rust%20(MSVC)-000000?style=flat-square&logo=rust&logoColor=white" alt="Language: Rust MSVC" />
-  <img src="https://img.shields.io/badge/Binary-544.5%20KB-38BDF8?style=flat-square" alt="Binary: 544.5 KB" />
+  <img src="https://img.shields.io/badge/Binary-798%20KiB-38BDF8?style=flat-square" alt="Binary: 798 KiB" />
   <img src="https://img.shields.io/badge/Crates-0%20External-10B981?style=flat-square" alt="0 External Crates" />
-  <img src="https://img.shields.io/badge/Idle%20RAM-~22%20MB-6366F1?style=flat-square" alt="Idle RAM ~22 MB" />
-  <img src="https://img.shields.io/badge/Idle%20CPU-0.00%25-22C55E?style=flat-square" alt="Idle CPU 0.00%" />
 </p>
 
 ---
 
 ## ✨ Why Laila?
 
-Most desktop AI companions ship an entire browser engine inside a window, eating 300–800 MB of RAM just to sit in the corner. **Laila** does the exact opposite. She lives directly on your Windows desktop as a tiny **544.5 KB native executable** written in pure Rust `std` + Win32 FFI, staying completely out of the way of your IDE, browser, and compiler.
+Laila is a native Windows overlay written in Rust with Win32 bindings. The release size below was measured on Windows x64 using Rust 1.101.0 MSVC and may vary by toolchain.
 
-> **No Electron · No Chromium · No WebView2 · No local LLM · No background polling · No continuous screen monitoring**
+> **No Electron · No Chromium · No WebView2 · No local LLM · No continuous screen monitoring**
 
 | Metric | Measured Value |
 | :--- | :--- |
-| Release executable (`target/release/laila.exe`) | **544.5 KB** |
-| Idle Working Set (RAM) | **~21.9 MB** (`4.5 MB` private) |
-| Idle CPU (6 s window) | **0.00%** |
+| Release executable (`target/release/laila.exe`) | **798 KiB** |
 | External Cargo crates | **0** |
-| Unit tests | **14 passing, 0 failed** |
-| Tested hardware | Intel Core i3-1215U · 8 GB single-channel RAM · Windows 11 @ 120% DPI |
+| Unit tests | **28 offline tests and 2 opt-in integration checks** |
 
 ---
 
@@ -60,7 +55,17 @@ Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspir
 - **One-click talking** — click the frosted mic dot beside Laila or press `Ctrl + Alt + Space`. No need to click again to stop: **adaptive RMS silence detection** stops automatically when you finish speaking (`2.2 s` natural pause window, `280 ms` Bluetooth warm-up, up to `40 s` utterance).
 - **Bluetooth & headset smart select** — prefers Bluetooth/headset microphones automatically (with a `Microphone` picker submenu).
 - **Multilingual understanding** — dedicated **Groq `whisper-large-v3`** for fast English capture, and **Google Gemini free-tier STT** (`gemini-flash-lite-latest`, tuned for Indian English, Malayalam & Manglish) with automatic fallback to Groq `whisper-large-v3` for Malayalam / Auto mode.
-- **Expressive neural voice only** — Google **Gemini TTS** (`gemini-3.8-flash-lite-tts` / `Aoede`, with a **5-minute HTTP 429 cooldown** circuit breaker so replies never stall), automatic failover to **Groq Orpheus (`autumn`)** across both primary & backup keys (clean sentence-boundary truncation `≤ 195` chars), and **zero robotic Windows SAPI 5 fallback**—if neural TTS is temporarily rate-limited, Laila shows the bubble quietly instead. Played through a chunk-aware native WinMM `waveOut` player.
+- **Neural voice** — Azure Ava is preferred when configured. Gemini Aoede and Groq Orpheus provide fallback. Malayalam skips the English-only Orpheus route. Replies appear immediately while speech is prepared. A new turn interrupts playback. If speech is unavailable, the bubble stays readable.
+
+### Commands and privacy
+
+- Try “Open Chrome and search for Rust tutorials”, “Go to github dot com in Chrome”, “Search YouTube for piano lessons” or “Open Microsoft Edge and go into Gmail”. Explicit browser requests use Windows app registration and fall back to the default browser for links. Laila opens pages and searches. It does not control login forms or click through pages.
+- Voice and text share the same command handler after cloud transcription. Try “start a 1 hour focus session”, “focus status”, “stop focus”, “daily briefing” or “mute”. The briefing uses Kochi weather. Reminders work while the overlay is hidden as long as the process is running.
+- Ordinary chat sends recent history, saved context and the message to Groq. Factual and weather lookups may use DuckDuckGo, Wikipedia and wttr.in. Enabled voice output sends spoken replies to the configured speech services.
+- “Explain what I copied” prompts before sharing up to 4,000 clipboard characters with Groq. Screen requests prompt each time for the entire primary display. Gemini is preferred and Groq may receive the same image as fallback. Approved project file reviews send up to 3,500 characters to Groq.
+- Clipboard, screen and file reviews skip local chat history, external speech and model actions. Model-suggested app launches and browser searches require confirmation.
+- Settings → Cloud Check-ins (Groq) is off by default. When enabled with Autonomous Life, check-ins use a time label and personality without window titles, saved memories or chat history. Local animation works independently.
+- Clear Chat History removes the active file and its rolling backup. Memories and tasks remain. These data files are plain text. Keys use Windows DPAPI.
 
 ### 💬 AI Brain & Reliability
 - **Free-tier friendly chat** — Groq **`qwen/qwen3.8-27b`** with automatic **backup Groq API key failover** (`groq_backup.dpapi`) and friendly rate-limit messages.
@@ -86,13 +91,14 @@ flowchart LR
     W --> C["Procedural Canvas<br/>White Dragon + Bubble"]
     W --> M["Local Fast Path<br/>Memory · Clock · Play Actions"]
     W --> A["AI Worker Thread<br/>WinHTTP (HTTPS)"]
+    A --> Z["Azure Speech · Ava"]
     A --> G["Gemini Free Tier<br/>STT & Aoede TTS"]
     A --> Q["Groq API<br/>Qwen Chat + Backup Key"]
     M --> S["%APPDATA%\\Laila<br/>Atomic Files + .bak Backups"]
     A --> D["Windows DPAPI<br/>Encrypted API Keys"]
 ```
 
-Everything stays **event-driven** — zero busy loops, zero background polling timers, and immediate audio buffer cleanup after every voice turn.
+The Windows message loop waits for input, animation frames and deadlines. Network operations and approved development commands run on workers.
 
 ---
 
@@ -106,7 +112,7 @@ Look at Screen…
 Voice & Audio          ▸   Voice Output · Microphone · Speech Language
 Memory & Reminders     ▸   Pending Tasks · Saved Memories · Hydration · Break · Open Folder
 Clock & Dev            ▸   Windows Clock · Time · Stopwatch · .ics · Project Folder & Git
-Settings               ▸   Personality · API Keys · Autonomous Life · Startup · Clear History
+Settings               ▸   Personality · API Keys · Autonomous Life · Cloud Check-ins · Startup · Clear History
 ──────────────────────────────
 Hide Laila / Show Laila
 Exit
@@ -141,6 +147,7 @@ cargo build --release --offline
    - Add your free **Groq API key** ([console.groq.com/keys](https://console.groq.com/keys)) for chat.
    - *(Optional)* Add a **Backup Groq key** for automatic rate-limit failover.
    - *(Optional, recommended)* Add a free **Gemini API key** ([aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)) for natural `Aoede` voice output and sharper Malayalam / Indian English speech recognition.
+   - *(Optional)* For Azure Speech, enter `region:key` in the Azure key field using the exact region of your resource. For example, East Asia uses `eastasia`. Never paste a key into ordinary chat.
 2. *(Optional)* Toggle **Settings → Start with Windows** so Laila greets you on login.
 
 ---
@@ -163,8 +170,9 @@ src/
 ├── http.rs            # Native WinHTTP HTTPS client (JSON, GET & multipart WAV)
 ├── json.rs            # Minimal JSON escape/parse helpers
 ├── audio.rs           # Native WinMM mic recorder (BT auto-select, warm-up, adaptive VAD)
-├── tts.rs             # Chunk-aware WinMM waveOut WAV player + SAPI 5 fallback
-├── ai.rs              # Gemini TTS/STT, Groq chat/backup failover, action tags
+├── tts.rs             # Interruptible event-driven WinMM WAV player
+├── jarvis.rs          # Browser navigation, focus sessions, launch and briefing commands
+├── ai.rs              # Azure TTS, Gemini TTS/STT, Groq chat/backup failover, action tags
 ├── vision.rs          # Consent-gated one-shot screen capture & zero-dep PNG/base64
 ├── clock.rs           # Windows Clock launch, stopwatch, time & .ics export
 ├── web.rs             # Zero-key live weather (wttr.in) & web lookup (DDG/Wikipedia)
@@ -179,9 +187,25 @@ src/
 
 Pull requests, bug fixes, and custom avatar art are always welcome! All core functionality intentionally uses **zero external Cargo crates** and native Win32 APIs to keep Laila fast and tiny.
 
-Run the test suite before submitting changes:
+Run the offline checks before submitting changes. The two opt-in tests are excluded from normal runs.
 
 ```powershell
 cargo test --offline
 cargo build --release --offline
+cargo test --release --locked --offline
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked --offline -- -D warnings
+```
+
+The overlay test creates a temporary profile. The separate Azure check makes a real speech request for one word, uses the saved key and plays audio. It requires network access even though Cargo resolves dependencies offline.
+
+```powershell
+$original = $env:APPDATA
+try {
+    $env:APPDATA = Join-Path (Get-Location) ("target/overlay-" + [guid]::NewGuid())
+    cargo test --offline --locked overlay_regression -- --ignored
+} finally {
+    $env:APPDATA = $original
+}
+cargo test --offline --locked azure_playback_smoke -- --ignored
 ```

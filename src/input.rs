@@ -189,7 +189,8 @@ impl FloatingInput {
             );
             SendMessageW(edit, WM_SETFONT, font as WPARAM, 1);
 
-            let prev = SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_subclass_proc as *const () as isize);
+            let prev =
+                SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_subclass_proc as *const () as isize);
             ORIG_EDIT_PROC.with(|p| p.set(prev));
 
             let corner_pref: u32 = 2; // DWMWCP_ROUND
@@ -218,15 +219,23 @@ impl FloatingInput {
         self.mode
     }
 
-    pub fn show_near(&mut self, anchor_right: i32, anchor_bottom: i32, scale: f32, mode: InputMode) {
+    pub fn show_near(
+        &mut self,
+        anchor_right: i32,
+        anchor_bottom: i32,
+        scale: f32,
+        mode: InputMode,
+    ) {
         self.mode = mode;
         CURRENT_MODE.with(|m| m.set(mode));
 
         let width = (284.0 * scale).round() as i32;
         let height = (40.0 * scale).round() as i32;
         let work = primary_work_area();
-        let x = (anchor_right - width).clamp(work.left + 8, (work.right - width - 8).max(work.left + 8));
-        let y = (anchor_bottom - height).clamp(work.top + 8, (work.bottom - height - 8).max(work.top + 8));
+        let x = (anchor_right - width)
+            .clamp(work.left + 8, (work.right - width - 8).max(work.left + 8));
+        let y = (anchor_bottom - height)
+            .clamp(work.top + 8, (work.bottom - height - 8).max(work.top + 8));
         let pad_x = (10.0 * scale).round() as i32;
         let pad_y = (8.0 * scale).round() as i32;
 

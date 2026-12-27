@@ -46,7 +46,11 @@ extern "system" {
 
 fn secret_path(provider: &str) -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("Laila").join(format!("{}.dpapi", provider)))
+    Some(
+        PathBuf::from(appdata)
+            .join("Laila")
+            .join(format!("{}.dpapi", provider)),
+    )
 }
 
 pub fn has_key(provider: &str) -> bool {
@@ -85,20 +89,22 @@ pub fn save_key(provider: &str, key: &str) -> Result<(), &'static str> {
         )
     };
     // Zero plaintext copy promptly.
-    for b in &mut bytes {
-        *b = 0;
-    }
+    bytes.fill(0);
 
     if ok == 0 || out_blob.pbData.is_null() {
         return Err("DPAPI encryption failed");
     }
 
-    let cipher = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec() };
+    let cipher =
+        unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec() };
     unsafe {
         LocalFree(out_blob.pbData as *mut c_void);
     }
 
-    fs::write(path, cipher).map_err(|_| "failed to write encrypted key")
+    let tmp = path.with_extension("dpapi.tmp");
+    fs::write(&tmp, cipher)
+        .and_then(|_| fs::rename(&tmp, path))
+        .map_err(|_| "failed to save encrypted key")
 }
 
 pub fn load_key(provider: &str) -> Option<String> {
@@ -136,7 +142,9 @@ pub fn load_key(provider: &str) -> Option<String> {
         LocalFree(out_blob.pbData as *mut c_void);
         res
     };
-    plain.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    plain
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 pub fn delete_key(provider: &str) {

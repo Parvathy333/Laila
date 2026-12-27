@@ -65,6 +65,7 @@ impl Default for Palette {
 
 /// Draws Laila as a cute miniature pearlescent white dragon (Light Fury style).
 /// Anchored around `cx` with feet resting on `foot_y`.
+#[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
 pub fn draw_laila(
     canvas: &mut Canvas,
     cx: f32,
@@ -90,10 +91,24 @@ pub fn draw_laila(
     let breath = (t * 2.2).sin();
 
     let (bob, sway, squash, step, wing_lift, mouth_open) = match state {
-        CompanionState::Idle => (breath * -0.7 * s, 0.0, breath * 0.015, 0.0, (t * 1.4).sin() * 1.4 * s, 0.0),
+        CompanionState::Idle => (
+            breath * -0.7 * s,
+            0.0,
+            breath * 0.015,
+            0.0,
+            (t * 1.4).sin() * 1.4 * s,
+            0.0,
+        ),
         CompanionState::Walking => {
             let st = (t * 10.5).sin();
-            (st.abs() * -4.6 * s, dir * 1.8 * s, (st.abs() - 0.5) * 0.09, st * dir, st.abs() * 4.0 * s, 0.0)
+            (
+                st.abs() * -4.6 * s,
+                dir * 1.8 * s,
+                (st.abs() - 0.5) * 0.09,
+                st * dir,
+                st.abs() * 4.0 * s,
+                0.0,
+            )
         }
         CompanionState::Talking => (
             (t * 7.5).sin().abs() * -1.8 * s,
@@ -104,7 +119,7 @@ pub fn draw_laila(
             ((t * 11.0).sin() * 0.5 + 0.5) * 0.78,
         ),
         CompanionState::Thinking => (
-            (t * 2.2).sin() * -1.0 * s,
+            -(t * 2.2).sin() * s,
             -1.4 * s,
             0.0,
             0.0,
@@ -130,7 +145,14 @@ pub fn draw_laila(
         ),
         CompanionState::Exercising => {
             let hop = (t * 9.5).sin();
-            (hop.abs() * -8.5 * s, hop * 1.8 * s, (hop.abs() - 0.5) * 0.1, hop * 0.8, hop.abs() * 9.5 * s, 0.5)
+            (
+                hop.abs() * -8.5 * s,
+                hop * 1.8 * s,
+                (hop.abs() - 0.5) * 0.1,
+                hop * 0.8,
+                hop.abs() * 9.5 * s,
+                0.5,
+            )
         }
         CompanionState::Singing => (
             (t * 4.5).sin().abs() * -3.2 * s,
@@ -150,23 +172,50 @@ pub fn draw_laila(
         ),
         CompanionState::Tickle => {
             let wig = (t * 14.0).sin();
-            (wig.abs() * -4.2 * s, wig * 3.4 * s, wig * 0.06, wig * 0.5, wig.abs() * 9.5 * s, 0.9)
+            (
+                wig.abs() * -4.2 * s,
+                wig * 3.4 * s,
+                wig * 0.06,
+                wig * 0.5,
+                wig.abs() * 9.5 * s,
+                0.9,
+            )
         }
         CompanionState::Dancing => {
             let beat = (t * 9.0).sin();
-            (beat.abs() * -6.8 * s, (t * 4.5).sin() * 4.8 * s, beat * 0.065, beat * 1.1, beat.abs() * 10.5 * s, 0.65)
+            (
+                beat.abs() * -6.8 * s,
+                (t * 4.5).sin() * 4.8 * s,
+                beat * 0.065,
+                beat * 1.1,
+                beat.abs() * 10.5 * s,
+                0.65,
+            )
         }
         CompanionState::Flying => {
             let flap = (t * 16.0).sin();
             let hover = (t * 2.8).sin() * 4.5 * s;
-            (-16.0 * s + hover, (t * 2.1).sin() * 4.2 * s, flap * 0.03, 0.0, flap * 12.0 * s + 6.0 * s, 0.35)
+            (
+                -16.0 * s + hover,
+                (t * 2.1).sin() * 4.2 * s,
+                flap * 0.03,
+                0.0,
+                flap * 12.0 * s + 6.0 * s,
+                0.35,
+            )
         }
         CompanionState::Peeking => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
     };
 
     // Soft grounded shadow
     let shadow_rx = (19.5 * s + bob * 0.4).max(12.5 * s);
-    canvas.fill_ellipse(cx, foot_y - 2.0 * s, shadow_rx, 3.8 * s, Color::rgba(52, 68, 98, 42));
+    canvas.fill_ellipse(
+        cx,
+        foot_y - 2.0 * s,
+        shadow_rx,
+        3.8 * s,
+        Color::rgba(52, 68, 98, 42),
+    );
 
     let body_cx = cx + sway;
     let body_cy = foot_y - 21.0 * s + bob;
@@ -187,12 +236,33 @@ pub fn draw_laila(
     // Seamless heart-shaped pearlescent tail fin (single flowing silhouette)
     let fx = t3x + tail_dir * 3.0 * s;
     let fy = t3y - 0.8 * s;
-    canvas.fill_triangle(t3x - tail_dir * 2.0 * s, t3y, fx + tail_dir * 6.0 * s, fy - 4.8 * s, fx + tail_dir * 4.5 * s, fy + 4.8 * s, pal.outline);
+    canvas.fill_triangle(
+        t3x - tail_dir * 2.0 * s,
+        t3y,
+        fx + tail_dir * 6.0 * s,
+        fy - 4.8 * s,
+        fx + tail_dir * 4.5 * s,
+        fy + 4.8 * s,
+        pal.outline,
+    );
     canvas.fill_circle(fx + tail_dir * 4.5 * s, fy - 2.6 * s, 3.0 * s, pal.outline);
     canvas.fill_circle(fx + tail_dir * 3.8 * s, fy + 2.4 * s, 2.8 * s, pal.outline);
-    canvas.fill_triangle(t3x - tail_dir * 0.8 * s, t3y, fx + tail_dir * 4.8 * s, fy - 3.6 * s, fx + tail_dir * 3.5 * s, fy + 3.6 * s, pal.body_hi);
+    canvas.fill_triangle(
+        t3x - tail_dir * 0.8 * s,
+        t3y,
+        fx + tail_dir * 4.8 * s,
+        fy - 3.6 * s,
+        fx + tail_dir * 3.5 * s,
+        fy + 3.6 * s,
+        pal.body_hi,
+    );
     canvas.fill_circle(fx + tail_dir * 4.1 * s, fy - 2.2 * s, 2.1 * s, pal.body_hi);
-    canvas.fill_circle(fx + tail_dir * 3.4 * s, fy + 2.1 * s, 1.9 * s, pal.crest_tint);
+    canvas.fill_circle(
+        fx + tail_dir * 3.4 * s,
+        fy + 2.1 * s,
+        1.9 * s,
+        pal.crest_tint,
+    );
 
     // --- 2. Bigger, fluffier, expressive lifted pearlescent wings ---
     for side in [-1.0_f32, 1.0_f32] {
@@ -206,21 +276,46 @@ pub fn draw_laila(
         let low_y = body_cy + 9.2 * s - wing_lift * 0.2;
         canvas.fill_triangle(wx, wy, tip_x, tip_y, mid_x, mid_y, pal.outline);
         canvas.fill_triangle(wx, wy, mid_x, mid_y, low_x, low_y, pal.outline);
-        canvas.fill_circle(tip_x - side * 1.2 * s, tip_y + 1.2 * s, 3.1 * s, pal.outline);
+        canvas.fill_circle(
+            tip_x - side * 1.2 * s,
+            tip_y + 1.2 * s,
+            3.1 * s,
+            pal.outline,
+        );
         canvas.fill_triangle(
-            wx + side * 0.8 * s, wy + 0.5 * s,
-            tip_x - side * 1.6 * s, tip_y + 1.8 * s,
-            mid_x - side * 1.2 * s, mid_y - 0.5 * s,
+            wx + side * 0.8 * s,
+            wy + 0.5 * s,
+            tip_x - side * 1.6 * s,
+            tip_y + 1.8 * s,
+            mid_x - side * 1.2 * s,
+            mid_y - 0.5 * s,
             pal.wing,
         );
         canvas.fill_triangle(
-            wx + side * 0.8 * s, wy + 0.8 * s,
-            mid_x - side * 1.2 * s, mid_y - 0.3 * s,
-            low_x - side * 1.0 * s, low_y - 1.2 * s,
+            wx + side * 0.8 * s,
+            wy + 0.8 * s,
+            mid_x - side * 1.2 * s,
+            mid_y - 0.3 * s,
+            low_x - side * 1.0 * s,
+            low_y - 1.2 * s,
             pal.wing_sheen,
         );
-        canvas.draw_capsule(wx, wy, tip_x - side * 1.0 * s, tip_y + 1.0 * s, 2.0 * s, pal.outline);
-        canvas.draw_capsule(wx, wy, tip_x - side * 1.0 * s, tip_y + 1.0 * s, 1.05 * s, pal.body_hi);
+        canvas.draw_capsule(
+            wx,
+            wy,
+            tip_x - side * 1.0 * s,
+            tip_y + 1.0 * s,
+            2.0 * s,
+            pal.outline,
+        );
+        canvas.draw_capsule(
+            wx,
+            wy,
+            tip_x - side * 1.0 * s,
+            tip_y + 1.0 * s,
+            1.05 * s,
+            pal.body_hi,
+        );
     }
 
     // --- 3. Cute rounded white dragon paws ---
@@ -232,15 +327,45 @@ pub fn draw_laila(
         (body_cx + 7.4 * s + r_off, step.max(0.0) * 1.8 * s),
     ] {
         canvas.fill_ellipse(fx, foot_y_base - lift, 6.0 * s, 4.3 * s, pal.outline);
-        canvas.fill_ellipse_3d(fx, foot_y_base - lift - 0.4 * s, 4.8 * s, 3.2 * s, pal.body, pal.body_hi, pal.body_lo);
+        canvas.fill_ellipse_3d(
+            fx,
+            foot_y_base - lift - 0.4 * s,
+            4.8 * s,
+            3.2 * s,
+            pal.body,
+            pal.body_hi,
+            pal.body_lo,
+        );
     }
 
     // --- 4. Sleek, plump porcelain-white dragon body ---
     let body_rx = 15.2 * s * (1.0 + squash * 0.55);
     let body_ry = 13.8 * s * (1.0 - squash * 0.45);
-    canvas.fill_ellipse(body_cx, body_cy + 7.0 * s, body_rx + 1.4 * s, body_ry + 1.4 * s, pal.outline);
-    canvas.fill_ellipse_3d(body_cx, body_cy + 7.0 * s, body_rx, body_ry, pal.body, pal.body_hi, pal.body_lo);
-    canvas.fill_ellipse_3d(body_cx, body_cy + 8.6 * s, 8.8 * s, 8.2 * s, pal.belly, pal.body_hi, pal.body_lo);
+    canvas.fill_ellipse(
+        body_cx,
+        body_cy + 7.0 * s,
+        body_rx + 1.4 * s,
+        body_ry + 1.4 * s,
+        pal.outline,
+    );
+    canvas.fill_ellipse_3d(
+        body_cx,
+        body_cy + 7.0 * s,
+        body_rx,
+        body_ry,
+        pal.body,
+        pal.body_hi,
+        pal.body_lo,
+    );
+    canvas.fill_ellipse_3d(
+        body_cx,
+        body_cy + 8.6 * s,
+        8.8 * s,
+        8.2 * s,
+        pal.belly,
+        pal.body_hi,
+        pal.body_lo,
+    );
 
     // Cute tiny front paws resting gently on tummy
     for side in [-1.0_f32, 1.0_f32] {
@@ -273,12 +398,22 @@ pub fn draw_laila(
         canvas.fill_triangle(h_bx, h_by, h_tx, h_ty, h_mx, h_my, pal.outline);
         canvas.fill_circle(h_tx - side * 1.2 * s, h_ty + 0.6 * s, 2.3 * s, pal.outline);
         canvas.fill_triangle(
-            h_bx + side * 1.0 * s, h_by + 0.3 * s,
-            h_tx - side * 1.5 * s, h_ty + 0.9 * s,
-            h_mx - side * 0.5 * s, h_my - 0.8 * s,
+            h_bx + side * 1.0 * s,
+            h_by + 0.3 * s,
+            h_tx - side * 1.5 * s,
+            h_ty + 0.9 * s,
+            h_mx - side * 0.5 * s,
+            h_my - 0.8 * s,
             pal.body,
         );
-        canvas.draw_capsule(h_bx + side * 1.2 * s, h_by - 0.2 * s, h_tx - side * 1.6 * s, h_ty + 0.7 * s, 1.0 * s, pal.body_hi);
+        canvas.draw_capsule(
+            h_bx + side * 1.2 * s,
+            h_by - 0.2 * s,
+            h_tx - side * 1.6 * s,
+            h_ty + 0.7 * s,
+            1.0 * s,
+            pal.body_hi,
+        );
 
         // Smaller lower cheek-fin
         let c_bx = body_cx + side * 17.5 * s;
@@ -289,19 +424,42 @@ pub fn draw_laila(
         let c_my = head_cy - 0.2 * s;
         canvas.fill_triangle(c_bx, c_by, c_tx, c_ty, c_mx, c_my, pal.outline);
         canvas.fill_triangle(
-            c_bx + side * 0.6 * s, c_by + 0.3 * s,
-            c_tx - side * 1.2 * s, c_ty + 0.6 * s,
-            c_mx - side * 0.4 * s, c_my - 0.7 * s,
+            c_bx + side * 0.6 * s,
+            c_by + 0.3 * s,
+            c_tx - side * 1.2 * s,
+            c_ty + 0.6 * s,
+            c_mx - side * 0.4 * s,
+            c_my - 0.7 * s,
             pal.crest_tint,
         );
     }
 
     // Main smooth pearlescent head
-    canvas.fill_ellipse(body_cx, head_cy, head_rx + 1.4 * s, head_ry + 1.4 * s, pal.outline);
-    canvas.fill_ellipse_3d(body_cx, head_cy, head_rx, head_ry, pal.body, pal.body_hi, pal.body_lo);
+    canvas.fill_ellipse(
+        body_cx,
+        head_cy,
+        head_rx + 1.4 * s,
+        head_ry + 1.4 * s,
+        pal.outline,
+    );
+    canvas.fill_ellipse_3d(
+        body_cx,
+        head_cy,
+        head_rx,
+        head_ry,
+        pal.body,
+        pal.body_hi,
+        pal.body_lo,
+    );
 
     // Subtle iridescent white crown sheen
-    canvas.fill_ellipse(body_cx - 4.0 * s, head_cy - 10.5 * s, 9.5 * s, 2.8 * s, Color::rgba(255, 255, 255, 210));
+    canvas.fill_ellipse(
+        body_cx - 4.0 * s,
+        head_cy - 10.5 * s,
+        9.5 * s,
+        2.8 * s,
+        Color::rgba(255, 255, 255, 210),
+    );
 
     // Delicate blush (brighter during Headpat / Tickle)
     let blush_col = if matches!(state, CompanionState::Headpat | CompanionState::Tickle) {
@@ -309,11 +467,32 @@ pub fn draw_laila(
     } else {
         pal.blush
     };
-    canvas.fill_ellipse(body_cx - 13.8 * s, head_cy + 5.2 * s, 3.9 * s, 2.0 * s, blush_col);
-    canvas.fill_ellipse(body_cx + 13.8 * s, head_cy + 5.2 * s, 3.9 * s, 2.0 * s, blush_col);
+    canvas.fill_ellipse(
+        body_cx - 13.8 * s,
+        head_cy + 5.2 * s,
+        3.9 * s,
+        2.0 * s,
+        blush_col,
+    );
+    canvas.fill_ellipse(
+        body_cx + 13.8 * s,
+        head_cy + 5.2 * s,
+        3.9 * s,
+        2.0 * s,
+        blush_col,
+    );
 
     // Big iconic Light Fury icy sky-blue eyes with cursor tracking!
-    draw_lightfury_eyes(canvas, body_cx, head_cy - 0.8 * s, s, state, blink, eye_look, pal);
+    draw_lightfury_eyes(
+        canvas,
+        body_cx,
+        head_cy - 0.8 * s,
+        s,
+        state,
+        blink,
+        eye_look,
+        pal,
+    );
 
     // Tiny delicate nostrils
     canvas.fill_circle(body_cx - 2.2 * s, head_cy + 5.6 * s, 0.85 * s, pal.outline);
@@ -322,13 +501,39 @@ pub fn draw_laila(
     // Sweet wide smile
     let my = head_cy + 9.2 * s;
     if mouth_open > 0.25 {
-        canvas.fill_ellipse(body_cx, my + 0.5 * s, 4.8 * s, (1.5 + mouth_open * 2.3) * s, pal.outline);
-        canvas.fill_ellipse(body_cx, my + 0.8 * s, 3.4 * s, (0.9 + mouth_open * 1.5) * s, Color::rgb(240, 146, 168));
+        canvas.fill_ellipse(
+            body_cx,
+            my + 0.5 * s,
+            4.8 * s,
+            (1.5 + mouth_open * 2.3) * s,
+            pal.outline,
+        );
+        canvas.fill_ellipse(
+            body_cx,
+            my + 0.8 * s,
+            3.4 * s,
+            (0.9 + mouth_open * 1.5) * s,
+            Color::rgb(240, 146, 168),
+        );
     } else if state == CompanionState::Thinking {
         canvas.fill_circle(body_cx + 1.4 * s, my + 0.2 * s, 1.4 * s, pal.outline);
     } else {
-        canvas.draw_capsule(body_cx - 4.8 * s, my - 0.6 * s, body_cx, my + 1.4 * s, 0.9 * s, pal.outline);
-        canvas.draw_capsule(body_cx, my + 1.4 * s, body_cx + 4.8 * s, my - 0.6 * s, 0.9 * s, pal.outline);
+        canvas.draw_capsule(
+            body_cx - 4.8 * s,
+            my - 0.6 * s,
+            body_cx,
+            my + 1.4 * s,
+            0.9 * s,
+            pal.outline,
+        );
+        canvas.draw_capsule(
+            body_cx,
+            my + 1.4 * s,
+            body_cx + 4.8 * s,
+            my - 0.6 * s,
+            0.9 * s,
+            pal.outline,
+        );
     }
 
     // --- 6. Playful floating state accents ---
@@ -340,12 +545,25 @@ pub fn draw_laila(
             let hc = Color::rgba(246, 128, 158, 240);
             canvas.fill_circle(hx - 2.3 * s, hy, 2.6 * s, hc);
             canvas.fill_circle(hx + 2.3 * s, hy, 2.6 * s, hc);
-            canvas.fill_triangle(hx - 4.7 * s, hy + 0.8 * s, hx + 4.7 * s, hy + 0.8 * s, hx, hy + 6.0 * s, hc);
+            canvas.fill_triangle(
+                hx - 4.7 * s,
+                hy + 0.8 * s,
+                hx + 4.7 * s,
+                hy + 0.8 * s,
+                hx,
+                hy + 6.0 * s,
+                hc,
+            );
         }
         CompanionState::Tickle => {
             for (ox, oy) in [(-24.0, -7.0), (25.0, -10.0), (21.0, 11.0)] {
                 let pulse = ((t * 9.0 + ox).sin() * 0.5 + 0.5) * 2.2 * s;
-                canvas.fill_circle(body_cx + ox * s, head_cy + oy * s, 1.4 * s + pulse, pal.eye_inner);
+                canvas.fill_circle(
+                    body_cx + ox * s,
+                    head_cy + oy * s,
+                    1.4 * s + pulse,
+                    pal.eye_inner,
+                );
             }
         }
         CompanionState::Thinking => {
@@ -363,11 +581,19 @@ pub fn draw_laila(
             let nc = pal.eye_outer;
             for i in 0..2 {
                 let phase = (t * 1.6 + i as f32 * 0.5).fract();
-                let nx = body_cx + (19.0 + i as f32 * 10.0) * s + (t * 3.0 + i as f32).sin() * 3.2 * s;
+                let nx =
+                    body_cx + (19.0 + i as f32 * 10.0) * s + (t * 3.0 + i as f32).sin() * 3.2 * s;
                 let ny = head_cy - 10.0 * s - phase * 22.0 * s;
                 canvas.fill_circle(nx, ny, 2.5 * s, nc);
                 canvas.draw_capsule(nx + 2.0 * s, ny, nx + 2.0 * s, ny - 8.0 * s, 0.85 * s, nc);
-                canvas.draw_capsule(nx + 2.0 * s, ny - 8.0 * s, nx + 6.0 * s, ny - 5.5 * s, 0.85 * s, nc);
+                canvas.draw_capsule(
+                    nx + 2.0 * s,
+                    ny - 8.0 * s,
+                    nx + 6.0 * s,
+                    ny - 5.5 * s,
+                    0.85 * s,
+                    nc,
+                );
             }
         }
         CompanionState::Sleeping => {
@@ -388,11 +614,23 @@ pub fn draw_laila(
                 let ny = head_cy - 8.0 * s - phase * 22.0 * s;
                 canvas.fill_circle(nx, ny, 2.5 * s, nc);
                 canvas.draw_capsule(nx + 2.0 * s, ny, nx + 2.0 * s, ny - 8.0 * s, 0.85 * s, nc);
-                canvas.draw_capsule(nx + 2.0 * s, ny - 8.0 * s, nx + 6.0 * s, ny - 5.5 * s, 0.85 * s, nc);
+                canvas.draw_capsule(
+                    nx + 2.0 * s,
+                    ny - 8.0 * s,
+                    nx + 6.0 * s,
+                    ny - 5.5 * s,
+                    0.85 * s,
+                    nc,
+                );
             }
             for (ox, oy) in [(-24.0, 6.0), (25.0, 4.0)] {
                 let pulse = ((t * 10.0 + ox).sin() * 0.5 + 0.5) * 2.0 * s;
-                canvas.fill_circle(body_cx + ox * s, head_cy + oy * s, 1.2 * s + pulse, pal.eye_inner);
+                canvas.fill_circle(
+                    body_cx + ox * s,
+                    head_cy + oy * s,
+                    1.2 * s + pulse,
+                    pal.eye_inner,
+                );
             }
         }
         CompanionState::Flying => {
@@ -413,6 +651,7 @@ pub fn draw_laila(
 
 /// Funny true taskbar peek: ONLY the top of her pearlescent white head, sleek nubs,
 /// tiny gripping paws, and two big glowing icy sky-blue eyes peeking UP over the taskbar!
+#[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
 fn draw_taskbar_peek(
     canvas: &mut Canvas,
     cx: f32,
@@ -435,13 +674,43 @@ fn draw_taskbar_peek(
         let h1y = head_cy - 18.0 * s;
         canvas.draw_capsule(h0x, h0y, h1x, h1y, 5.1 * s, pal.outline);
         canvas.draw_capsule(h0x, h0y, h1x, h1y, 3.9 * s, pal.body);
-        canvas.draw_capsule(h0x + side * 1.4 * s, h0y - 1.2 * s, h1x - side * 1.2 * s, h1y + 0.8 * s, 1.4 * s, pal.body_hi);
+        canvas.draw_capsule(
+            h0x + side * 1.4 * s,
+            h0y - 1.2 * s,
+            h1x - side * 1.2 * s,
+            h1y + 0.8 * s,
+            1.4 * s,
+            pal.body_hi,
+        );
     }
 
-    canvas.fill_ellipse(cx, head_cy, head_rx + 1.4 * s, head_ry + 1.4 * s, pal.outline);
-    canvas.fill_ellipse_3d(cx, head_cy, head_rx, head_ry, pal.body, pal.body_hi, pal.body_lo);
+    canvas.fill_ellipse(
+        cx,
+        head_cy,
+        head_rx + 1.4 * s,
+        head_ry + 1.4 * s,
+        pal.outline,
+    );
+    canvas.fill_ellipse_3d(
+        cx,
+        head_cy,
+        head_rx,
+        head_ry,
+        pal.body,
+        pal.body_hi,
+        pal.body_lo,
+    );
 
-    draw_lightfury_eyes(canvas, cx, head_cy - 4.2 * s, s, CompanionState::Idle, blink, eye_look, pal);
+    draw_lightfury_eyes(
+        canvas,
+        cx,
+        head_cy - 4.2 * s,
+        s,
+        CompanionState::Idle,
+        blink,
+        eye_look,
+        pal,
+    );
 
     for side in [-1.0_f32, 1.0_f32] {
         let px = cx + side * 13.5 * s;
@@ -451,6 +720,7 @@ fn draw_taskbar_peek(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
 fn draw_lightfury_eyes(
     canvas: &mut Canvas,
     cx: f32,
@@ -465,14 +735,45 @@ fn draw_lightfury_eyes(
     if state == CompanionState::Sleeping || blink {
         for side in [-1.0_f32, 1.0_f32] {
             let ex = cx + side * eye_dx;
-            canvas.draw_capsule(ex - 4.4 * s, eye_y, ex, eye_y + 1.5 * s, 1.15 * s, pal.outline);
-            canvas.draw_capsule(ex, eye_y + 1.5 * s, ex + 4.4 * s, eye_y, 1.15 * s, pal.outline);
+            canvas.draw_capsule(
+                ex - 4.4 * s,
+                eye_y,
+                ex,
+                eye_y + 1.5 * s,
+                1.15 * s,
+                pal.outline,
+            );
+            canvas.draw_capsule(
+                ex,
+                eye_y + 1.5 * s,
+                ex + 4.4 * s,
+                eye_y,
+                1.15 * s,
+                pal.outline,
+            );
         }
-    } else if matches!(state, CompanionState::Reacting | CompanionState::Headpat | CompanionState::Tickle) {
+    } else if matches!(
+        state,
+        CompanionState::Reacting | CompanionState::Headpat | CompanionState::Tickle
+    ) {
         for side in [-1.0_f32, 1.0_f32] {
             let ex = cx + side * eye_dx;
-            canvas.draw_capsule(ex - 4.5 * s, eye_y + 1.6 * s, ex, eye_y - 2.3 * s, 1.35 * s, pal.eye_outer);
-            canvas.draw_capsule(ex, eye_y - 2.3 * s, ex + 4.5 * s, eye_y + 1.6 * s, 1.35 * s, pal.eye_outer);
+            canvas.draw_capsule(
+                ex - 4.5 * s,
+                eye_y + 1.6 * s,
+                ex,
+                eye_y - 2.3 * s,
+                1.35 * s,
+                pal.eye_outer,
+            );
+            canvas.draw_capsule(
+                ex,
+                eye_y - 2.3 * s,
+                ex + 4.5 * s,
+                eye_y + 1.6 * s,
+                1.35 * s,
+                pal.eye_outer,
+            );
         }
     } else {
         let lx = eye_look.0.clamp(-1.0, 1.0) * 1.5 * s;
@@ -480,10 +781,23 @@ fn draw_lightfury_eyes(
         for side in [-1.0_f32, 1.0_f32] {
             let ex = cx + side * eye_dx;
             canvas.fill_ellipse(ex, eye_y, 5.5 * s, 5.8 * s, pal.outline);
-            canvas.fill_ellipse_3d(ex, eye_y, 4.6 * s, 4.9 * s, pal.eye_outer, pal.eye_inner, pal.eye_outer);
+            canvas.fill_ellipse_3d(
+                ex,
+                eye_y,
+                4.6 * s,
+                4.9 * s,
+                pal.eye_outer,
+                pal.eye_inner,
+                pal.eye_outer,
+            );
             canvas.fill_ellipse(ex + lx, eye_y + ly, 2.9 * s, 3.4 * s, pal.pupil);
             canvas.fill_circle(ex + lx - 1.2 * s, eye_y + ly - 1.4 * s, 1.6 * s, pal.shine);
-            canvas.fill_circle(ex + lx + 1.2 * s, eye_y + ly + 1.5 * s, 0.8 * s, Color::rgba(255, 255, 255, 220));
+            canvas.fill_circle(
+                ex + lx + 1.2 * s,
+                eye_y + ly + 1.5 * s,
+                0.8 * s,
+                Color::rgba(255, 255, 255, 220),
+            );
         }
     }
 }
@@ -497,17 +811,35 @@ pub enum MicVisual {
 }
 
 /// Draws a sleek, unobtrusive floating mic dot centered at `(cx, cy)` with radius `r`.
-pub fn draw_mic_button(canvas: &mut Canvas, cx: f32, cy: f32, r: f32, state: MicVisual, t: f32, level: f32) {
+pub fn draw_mic_button(
+    canvas: &mut Canvas,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    state: MicVisual,
+    t: f32,
+    level: f32,
+) {
     let s = r / 14.5;
 
     if state == MicVisual::Recording {
         let base_pulse = ((t * 4.5).sin() * 0.5 + 0.5) * 2.8 * s;
         let audio_boost = level.clamp(0.0, 1.0) * 10.5 * s;
-        canvas.fill_circle(cx, cy, r + base_pulse + audio_boost, Color::rgba(232, 92, 102, 72));
+        canvas.fill_circle(
+            cx,
+            cy,
+            r + base_pulse + audio_boost,
+            Color::rgba(232, 92, 102, 72),
+        );
     }
 
     let shadow_a = if state == MicVisual::Idle { 22 } else { 46 };
-    canvas.fill_circle(cx, cy + 1.3 * s, r + 0.3 * s, Color::rgba(52, 68, 98, shadow_a));
+    canvas.fill_circle(
+        cx,
+        cy + 1.3 * s,
+        r + 0.3 * s,
+        Color::rgba(52, 68, 98, shadow_a),
+    );
 
     let bg = match state {
         MicVisual::Idle => Color::rgba(82, 168, 232, 168),
@@ -539,11 +871,32 @@ pub fn draw_mic_button(canvas: &mut Canvas, cx: f32, cy: f32, r: f32, state: Mic
         }
     } else {
         canvas.fill_rounded_rect(cx - 2.6 * s, cy - 6.6 * s, 5.2 * s, 8.2 * s, 2.6 * s, fg);
-        canvas.draw_capsule(cx - 4.8 * s, cy - 0.5 * s, cx - 4.8 * s, cy + 1.6 * s, 0.95 * s, fg);
-        canvas.draw_capsule(cx + 4.8 * s, cy - 0.5 * s, cx + 4.8 * s, cy + 1.6 * s, 0.95 * s, fg);
+        canvas.draw_capsule(
+            cx - 4.8 * s,
+            cy - 0.5 * s,
+            cx - 4.8 * s,
+            cy + 1.6 * s,
+            0.95 * s,
+            fg,
+        );
+        canvas.draw_capsule(
+            cx + 4.8 * s,
+            cy - 0.5 * s,
+            cx + 4.8 * s,
+            cy + 1.6 * s,
+            0.95 * s,
+            fg,
+        );
         canvas.draw_capsule(cx - 4.8 * s, cy + 1.6 * s, cx, cy + 3.8 * s, 0.95 * s, fg);
         canvas.draw_capsule(cx + 4.8 * s, cy + 1.6 * s, cx, cy + 3.8 * s, 0.95 * s, fg);
         canvas.draw_capsule(cx, cy + 3.8 * s, cx, cy + 6.8 * s, 0.95 * s, fg);
-        canvas.draw_capsule(cx - 3.2 * s, cy + 6.8 * s, cx + 3.2 * s, cy + 6.8 * s, 0.95 * s, fg);
+        canvas.draw_capsule(
+            cx - 3.2 * s,
+            cy + 6.8 * s,
+            cx + 3.2 * s,
+            cy + 6.8 * s,
+            0.95 * s,
+            fg,
+        );
     }
 }

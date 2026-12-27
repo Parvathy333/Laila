@@ -1,3 +1,4 @@
+#![allow(clippy::upper_case_acronyms)] // Match the Windows SDK type names.
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
@@ -121,8 +122,14 @@ pub fn list_devices() -> Vec<(u32, String)> {
         for id in 0..count {
             let mut caps: WAVEINCAPSW = std::mem::zeroed();
             if waveInGetDevCapsW(id as usize, &mut caps, sz) == 0 {
-                let end = caps.szPname.iter().position(|&c| c == 0).unwrap_or(caps.szPname.len());
-                let name = String::from_utf16_lossy(&caps.szPname[..end]).trim().to_string();
+                let end = caps
+                    .szPname
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(caps.szPname.len());
+                let name = String::from_utf16_lossy(&caps.szPname[..end])
+                    .trim()
+                    .to_string();
                 out.push((id, name));
             }
         }
@@ -135,14 +142,20 @@ pub fn resolve_device(preferred: &str) -> (u32, String) {
     let devs = list_devices();
     let pref = preferred.trim().to_ascii_lowercase();
     if !pref.is_empty() && pref != "auto" {
-        if let Some((id, name)) = devs.iter().find(|(_, n)| n.to_ascii_lowercase().contains(&pref)) {
+        if let Some((id, name)) = devs
+            .iter()
+            .find(|(_, n)| n.to_ascii_lowercase().contains(&pref))
+        {
             return (*id, name.clone());
         }
     }
     // Prefer connected Bluetooth / Headset mic automatically when available.
     if let Some((id, name)) = devs.iter().find(|(_, n)| {
         let l = n.to_ascii_lowercase();
-        l.contains("headset") || l.contains("buds") || l.contains("bluetooth") || l.contains("airpods")
+        l.contains("headset")
+            || l.contains("buds")
+            || l.contains("bluetooth")
+            || l.contains("airpods")
     }) {
         return (*id, name.clone());
     }
@@ -233,6 +246,7 @@ impl MicRecorder {
                 return Err("Mic buffer queue failed");
             }
             if waveInStart(hwi) != 0 {
+                waveInReset(hwi);
                 waveInUnprepareHeader(hwi, &mut *self.hdr, hdr_size);
                 waveInClose(hwi);
                 self.free_buffer();
@@ -336,9 +350,9 @@ impl MicRecorder {
         let recorded: usize;
         unsafe {
             waveInStop(self.hwi);
+            waveInReset(self.hwi);
             let hdr_bytes = (self.hdr.dwBytesRecorded as usize).min(self.buffer.len());
             recorded = hdr_bytes.max(self.last_pos).min(self.buffer.len()) & !1;
-            waveInReset(self.hwi);
             let hdr_size = std::mem::size_of::<WAVEHDR>() as u32;
             waveInUnprepareHeader(self.hwi, &mut *self.hdr, hdr_size);
             waveInClose(self.hwi);
@@ -381,7 +395,7 @@ fn compute_rms_i16(bytes: &[u8]) -> f32 {
         return 0.0;
     }
     let mut sum_sq: f64 = 0.0;
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let sample = i16::from_le_bytes([pair[0], pair[1]]) as f64;
         sum_sq += sample * sample;
     }
@@ -392,19 +406,19 @@ fn compute_rms_i16(bytes: &[u8]) -> f32 {
 /// so Whisper receives crisp, consistent speech levels without clipping.
 fn normalize_pcm_i16(bytes: &mut [u8]) {
     let mut peak: i32 = 0;
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let v = (i16::from_le_bytes([pair[0], pair[1]]) as i32).abs();
         if v > peak {
             peak = v;
         }
     }
     // Skip pure silence or already-loud audio.
-    if peak < 180 || peak >= 23_000 {
+    if !(180..23_000).contains(&peak) {
         return;
     }
     let target_peak = 24_000.0_f32;
     let gain = (target_peak / peak as f32).clamp(1.0, 6.0);
-    for pair in bytes.chunks_exact_mut(2) {
+    for pair in bytes.as_chunks_mut::<2>().0 {
         let s = i16::from_le_bytes([pair[0], pair[1]]) as f32;
         let boosted = (s * gain).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
         let out = boosted.to_le_bytes();

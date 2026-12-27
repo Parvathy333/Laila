@@ -45,10 +45,11 @@ pub struct Config {
     pub speech_lang: String,  // "auto", "ml", or "en"
     pub hydration_mins: u32,  // 0 = off
     pub break_mins: u32,      // 0 = off
-    pub auto_life: bool,      // Laila wanders, stretches, exercises, sings on her own
-    pub project_dir: String,  // Explicitly approved project directory (empty = none)
-    pub perm_read: bool,      // Explicit permission to read files & Git inside project_dir
-    pub perm_cmd: bool,       // Explicit permission to run allowlisted commands (still asks Yes/No)
+    pub cloud_checkins: bool,
+    pub auto_life: bool, // Laila wanders, stretches, exercises, sings on her own
+    pub project_dir: String, // Explicitly approved project directory (empty = none)
+    pub perm_read: bool, // Explicit permission to read files & Git inside project_dir
+    pub perm_cmd: bool,  // Explicit permission to run allowlisted commands (still asks Yes/No)
 }
 
 impl Default for Config {
@@ -63,6 +64,7 @@ impl Default for Config {
             speech_lang: "auto".to_string(),
             hydration_mins: 0,
             break_mins: 0,
+            cloud_checkins: false,
             auto_life: true,
             project_dir: String::new(),
             perm_read: false,
@@ -80,7 +82,9 @@ impl Config {
     pub fn load() -> Self {
         let mut cfg = Self::default();
         let Some(p) = Self::path() else { return cfg };
-        let Ok(contents) = fs::read_to_string(p) else { return cfg };
+        let Ok(contents) = fs::read_to_string(p) else {
+            return cfg;
+        };
         for line in contents.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -94,7 +98,9 @@ impl Config {
                     "personality" => cfg.personality = Personality::from_str(v),
                     "scale_factor" => {
                         if let Ok(f) = v.parse::<f32>() {
-                            cfg.scale_factor = f.clamp(0.85, 2.0);
+                            if f.is_finite() {
+                                cfg.scale_factor = f.clamp(0.85, 2.0);
+                            }
                         }
                     }
                     "groq_model" => {
@@ -127,6 +133,7 @@ impl Config {
                             cfg.break_mins = m;
                         }
                     }
+                    "cloud_checkins" => cfg.cloud_checkins = matches!(v, "1" | "true" | "yes"),
                     "auto_life" => {
                         cfg.auto_life = matches!(v, "1" | "true" | "yes");
                     }
@@ -152,7 +159,7 @@ impl Config {
             let _ = fs::create_dir_all(parent);
         }
         let data = format!(
-            "# Laila companion preferences (no secrets stored here)\nvoice_enabled={}\npersonality={}\nscale_factor={:.2}\ngroq_model={}\nazure_region={}\nmic_device={}\nspeech_lang={}\nhydration_mins={}\nbreak_mins={}\nauto_life={}\nproject_dir={}\nperm_read={}\nperm_cmd={}\n",
+            "# Laila companion preferences (no secrets stored here)\nvoice_enabled={}\npersonality={}\nscale_factor={:.2}\ngroq_model={}\nazure_region={}\nmic_device={}\nspeech_lang={}\nhydration_mins={}\nbreak_mins={}\nauto_life={}\ncloud_checkins={}\nproject_dir={}\nperm_read={}\nperm_cmd={}\n",
             self.voice_enabled,
             self.personality.as_str(),
             self.scale_factor,
@@ -163,6 +170,7 @@ impl Config {
             self.hydration_mins,
             self.break_mins,
             self.auto_life,
+            self.cloud_checkins,
             self.project_dir,
             self.perm_read,
             self.perm_cmd,

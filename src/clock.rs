@@ -74,7 +74,10 @@ pub enum ClockAction {
 }
 
 pub fn parse_clock_command(raw: &str) -> Option<ClockAction> {
-    let l = raw.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
+    let l = raw
+        .trim()
+        .trim_end_matches(['.', '!', '?'])
+        .to_ascii_lowercase();
 
     if l.contains("open clock")
         || l.contains("open timer")
@@ -158,7 +161,10 @@ fn format_ics_utc(unix_secs: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
 
-    format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", year, m, d, hour, min, sec)
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+        year, m, d, hour, min, sec
+    )
 }
 
 fn escape_ics_text(s: &str) -> String {
@@ -221,10 +227,25 @@ mod tests {
 
     #[test]
     fn parses_clock_and_stopwatch_commands() {
-        assert!(matches!(parse_clock_command("open windows timer"), Some(ClockAction::OpenWindowsClock)));
-        assert!(matches!(parse_clock_command("what time is it?"), Some(ClockAction::ShowTime)));
-        assert!(matches!(parse_clock_command("start stopwatch"), Some(ClockAction::StopwatchStart)));
-        assert!(matches!(parse_clock_command("stop stopwatch"), Some(ClockAction::StopwatchStop)));
-        assert!(matches!(parse_clock_command("add to calendar"), Some(ClockAction::ExportLastReminderToCalendar)));
+        assert!(matches!(
+            parse_clock_command("open windows timer"),
+            Some(ClockAction::OpenWindowsClock)
+        ));
+        assert!(matches!(
+            parse_clock_command("what time is it?"),
+            Some(ClockAction::ShowTime)
+        ));
+        assert!(matches!(
+            parse_clock_command("start stopwatch"),
+            Some(ClockAction::StopwatchStart)
+        ));
+        assert!(matches!(
+            parse_clock_command("stop stopwatch"),
+            Some(ClockAction::StopwatchStop)
+        ));
+        assert!(matches!(
+            parse_clock_command("add to calendar"),
+            Some(ClockAction::ExportLastReminderToCalendar)
+        ));
     }
 }

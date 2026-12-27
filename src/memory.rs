@@ -17,8 +17,8 @@ pub struct MemoryItem {
 pub struct ReminderItem {
     pub id: u32,
     pub text: String,
-    pub due_unix: u64,     // 0 = unscheduled task / todo
-    pub repeat_secs: u64,  // 0 = one-shot, >0 = recurring interval
+    pub due_unix: u64,    // 0 = unscheduled task / todo
+    pub repeat_secs: u64, // 0 = one-shot, >0 = recurring interval
     pub done: bool,
 }
 
@@ -41,29 +41,49 @@ pub fn data_dir() -> Option<PathBuf> {
     Some(PathBuf::from(appdata).join("Laila"))
 }
 
-pub(crate) fn atomic_write(path: &PathBuf, content: &str) {
+static WRITE_ERROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn take_write_error() -> bool {
+    WRITE_ERROR.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn atomic_write(path: &std::path::Path, content: &str) {
+    if write_with_backup(path, content).is_err() {
+        WRITE_ERROR.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn write_with_backup(path: &std::path::Path, content: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-        // Keep a rolling crash-safe backup copy in `%APPDATA%\Laila\backups\`.
-        if path.exists() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
-            if let Some(fname) = path.file_name() {
-                let bak_dir = parent.join("backups");
-                let _ = fs::create_dir_all(&bak_dir);
-                let bak_path = bak_dir.join(format!("{}.bak", fname.to_string_lossy()));
-                let _ = fs::copy(path, bak_path);
+        fs::create_dir_all(parent)?;
+        if path.metadata().is_ok_and(|m| m.len() > 0) {
+            let backups = parent.join("backups");
+            fs::create_dir_all(&backups)?;
+            if let Some(name) = path.file_name() {
+                fs::copy(
+                    path,
+                    backups.join(format!("{}.bak", name.to_string_lossy())),
+                )?;
             }
         }
     }
     let tmp = path.with_extension("tmp");
-    if fs::write(&tmp, content).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    fs::write(&tmp, content)?;
+    fs::rename(tmp, path)
+}
+
+fn remove_history_files(dir: &std::path::Path) -> bool {
+    let mut ok = true;
+    for file in ["history.txt", "history.tmp", "backups/history.txt.bak"] {
+        if let Err(err) = fs::remove_file(dir.join(file)) {
+            ok &= err.kind() == std::io::ErrorKind::NotFound;
+        }
     }
+    ok
 }
 
 fn escape_field(s: &str) -> String {
     s.replace('\\', "\\\\")
-        .replace('\t', " ")
-        .replace('\r', " ")
+        .replace(['\t', '\r'], " ")
         .replace('\n', "\\n")
 }
 
@@ -86,6 +106,21 @@ fn unescape_field(s: &str) -> String {
         }
     }
     out
+}
+
+// Commit one notification at a time. The remaining queue survives a restart.
+fn take_next_due(items: &mut [ReminderItem], now: u64) -> Option<String> {
+    let item = items
+        .iter_mut()
+        .filter(|r| !r.done && r.due_unix > 0 && r.due_unix <= now)
+        .min_by_key(|r| r.due_unix)?;
+    if item.repeat_secs == 0 {
+        item.done = true;
+    } else {
+        let elapsed = now - item.due_unix;
+        item.due_unix = now.saturating_add(item.repeat_secs - elapsed % item.repeat_secs);
+    }
+    Some(item.text.clone())
 }
 
 impl MemoryStore {
@@ -137,14 +172,16 @@ impl MemoryStore {
                 }
             }
         }
-        store.next_id = max_id + 1;
+        store.next_id = max_id.saturating_add(1);
 
         // Load recent conversation history (capped to last 12 entries)
         if let Ok(raw) = fs::read_to_string(dir.join("history.txt")) {
             for line in raw.lines() {
                 if let Some((role, content)) = line.split_once('\t') {
                     if matches!(role, "user" | "assistant") {
-                        store.history.push((role.to_string(), unescape_field(content)));
+                        store
+                            .history
+                            .push((role.to_string(), unescape_field(content)));
                     }
                 }
             }
@@ -161,7 +198,12 @@ impl MemoryStore {
         let Some(dir) = data_dir() else { return };
         let mut out = String::new();
         for m in &self.memories {
-            out.push_str(&format!("{}\t{}\t{}\n", m.created_unix, m.category, escape_field(&m.text)));
+            out.push_str(&format!(
+                "{}\t{}\t{}\n",
+                m.created_unix,
+                m.category,
+                escape_field(&m.text)
+            ));
         }
         atomic_write(&dir.join("memories.txt"), &out);
     }
@@ -199,10 +241,15 @@ impl MemoryStore {
         let cat = category.trim().to_ascii_lowercase();
         // Singleton categories replace the previous value so corrections stick across restarts!
         if matches!(cat.as_str(), "name" | "nickname" | "mood") {
-            self.memories.retain(|m| !m.category.eq_ignore_ascii_case(&cat));
+            self.memories
+                .retain(|m| !m.category.eq_ignore_ascii_case(&cat));
         } else {
             let low = clean.to_ascii_lowercase();
-            if self.memories.iter().any(|m| m.text.to_ascii_lowercase() == low) {
+            if self
+                .memories
+                .iter()
+                .any(|m| m.text.to_ascii_lowercase() == low)
+            {
                 return;
             }
         }
@@ -220,7 +267,7 @@ impl MemoryStore {
 
     pub fn add_reminder(&mut self, text: &str, due_unix: u64, repeat_secs: u64) -> u32 {
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         self.reminders.push(ReminderItem {
             id,
             text: text.trim().to_string(),
@@ -234,7 +281,8 @@ impl MemoryStore {
 
     pub fn push_turn(&mut self, user: &str, assistant: &str) {
         self.history.push(("user".to_string(), user.to_string()));
-        self.history.push(("assistant".to_string(), assistant.to_string()));
+        self.history
+            .push(("assistant".to_string(), assistant.to_string()));
         if self.history.len() > 12 {
             let extra = self.history.len() - 12;
             self.history.drain(0..extra);
@@ -242,9 +290,9 @@ impl MemoryStore {
         self.save_history();
     }
 
-    pub fn clear_history(&mut self) {
+    pub fn clear_history(&mut self) -> bool {
         self.history.clear();
-        self.save_history();
+        data_dir().is_some_and(|dir| remove_history_files(&dir))
     }
 
     pub fn mark_done_matching(&mut self, needle: &str) -> Option<String> {
@@ -270,30 +318,11 @@ impl MemoryStore {
         matched
     }
 
-    /// Returns texts of reminders whose due time has arrived (re-arms recurring ones).
-    pub fn collect_due(&mut self, now: u64) -> Vec<String> {
-        let mut due_texts = Vec::new();
-        let mut changed = false;
-        for r in &mut self.reminders {
-            if !r.done && r.due_unix > 0 && now >= r.due_unix {
-                due_texts.push(r.text.clone());
-                if r.repeat_secs > 0 {
-                    // Advance to next interval strictly in the future.
-                    let mut next = r.due_unix + r.repeat_secs;
-                    while next <= now {
-                        next += r.repeat_secs;
-                    }
-                    r.due_unix = next;
-                } else {
-                    r.done = true;
-                }
-                changed = true;
-            }
-        }
-        if changed {
-            self.save_reminders();
-        }
-        due_texts
+    /// Returns the earliest due item and re-arms it if recurring.
+    pub fn take_due(&mut self, now: u64) -> Option<String> {
+        let text = take_next_due(&mut self.reminders, now)?;
+        self.save_reminders();
+        Some(text)
     }
 
     /// Seconds until the next scheduled reminder (for zero-polling MsgWaitForMultipleObjectsEx).
@@ -314,7 +343,7 @@ impl MemoryStore {
         let now = now_unix();
         for r in pending.iter().take(4) {
             if r.due_unix > now {
-                let mins = (r.due_unix - now + 59) / 60;
+                let mins = (r.due_unix - now).div_ceil(60);
                 parts.push(format!("{} (in {}m)", r.text, mins));
             } else {
                 parts.push(r.text.clone());
@@ -325,7 +354,8 @@ impl MemoryStore {
 
     pub fn memories_summary(&self) -> String {
         if self.memories.is_empty() {
-            return "I haven't saved any memories yet. Say 'remember that ...' anytime!".to_string();
+            return "I haven't saved any memories yet. Say 'remember that ...' anytime!"
+                .to_string();
         }
         let mut items = Vec::new();
         for m in self.memories.iter().rev().take(4) {
@@ -339,7 +369,9 @@ impl MemoryStore {
     pub fn build_ai_context(&self) -> String {
         let mut ctx = String::new();
         if !self.memories.is_empty() {
-            ctx.push_str("\nSaved personal memory about the user (persisted on disk across restarts):\n");
+            ctx.push_str(
+                "\nSaved personal memory about the user (persisted on disk across restarts):\n",
+            );
             for m in &self.memories {
                 if matches!(m.category.as_str(), "name" | "nickname" | "about") {
                     ctx.push_str(&format!("- [{}] {}\n", m.category, m.text));
@@ -351,13 +383,14 @@ impl MemoryStore {
                 }
             }
         }
-        let pending: Vec<&ReminderItem> = self.reminders.iter().filter(|r| !r.done).take(8).collect();
+        let pending: Vec<&ReminderItem> =
+            self.reminders.iter().filter(|r| !r.done).take(8).collect();
         if !pending.is_empty() {
             let now = now_unix();
             ctx.push_str("\nUser's pending tasks/reminders:\n");
             for r in pending {
                 if r.due_unix > now {
-                    let mins = (r.due_unix - now + 59) / 60;
+                    let mins = (r.due_unix - now).div_ceil(60);
                     ctx.push_str(&format!("- {} (due in {} min)\n", r.text, mins));
                 } else {
                     ctx.push_str(&format!("- {}\n", r.text));
@@ -371,8 +404,14 @@ impl MemoryStore {
 /// Parses lightweight natural-language memory & reminder commands locally (zero API cost).
 /// Handles both typed commands and natural spoken sentences (including word numbers like "five").
 pub enum LocalAction {
-    Remember { category: &'static str, text: String },
-    RemindIn { text: String, delay_secs: u64 },
+    Remember {
+        category: &'static str,
+        text: String,
+    },
+    RemindIn {
+        text: String,
+        delay_secs: u64,
+    },
     AddTask(String),
     ListTasks,
     ListMemories,
@@ -402,9 +441,22 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
     loop {
         let mut changed = false;
         for lead in [
-            "hey laila, ", "hey laila ", "laila, ", "laila ",
-            "hey, ", "hey ", "so ", "okay, ", "okay ", "ok, ", "ok ",
-            "can you please ", "could you please ", "can you ", "could you ", "please ",
+            "hey laila, ",
+            "hey laila ",
+            "laila, ",
+            "laila ",
+            "hey, ",
+            "hey ",
+            "so ",
+            "okay, ",
+            "okay ",
+            "ok, ",
+            "ok ",
+            "can you please ",
+            "could you please ",
+            "can you ",
+            "could you ",
+            "please ",
         ] {
             if let Some(rest) = strip_ascii_prefix_ci(clean, lead) {
                 if !rest.is_empty() {
@@ -452,8 +504,13 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
 
     // "remember that ..." / "remember: ..." / "save to memory ..."
     for prefix in [
-        "remember that ", "remember: ", "remember ", "save that ", "note that ",
-        "keep in mind that ", "keep in mind ",
+        "remember that ",
+        "remember: ",
+        "remember ",
+        "save that ",
+        "note that ",
+        "keep in mind that ",
+        "keep in mind ",
     ] {
         if let Some(rest) = strip_ascii_prefix_ci(clean, prefix) {
             if !clow.contains("what do you remember") {
@@ -470,7 +527,14 @@ pub fn parse_local_action(raw: &str) -> Option<LocalAction> {
     }
 
     // "add task ..." / "todo ..." / "add ... to my tasks"
-    for prefix in ["add task ", "add a task ", "new task ", "todo ", "todo: ", "task: "] {
+    for prefix in [
+        "add task ",
+        "add a task ",
+        "new task ",
+        "todo ",
+        "todo: ",
+        "task: ",
+    ] {
         if let Some(rest) = strip_ascii_prefix_ci(clean, prefix) {
             let body = rest.trim().to_string();
             if !body.is_empty() {
@@ -538,7 +602,11 @@ fn infer_category(text: &str) -> &'static str {
     let l = text.to_ascii_lowercase();
     if l.contains("project") || l.contains("app") || l.contains("repo") || l.contains("code") {
         "project"
-    } else if l.contains("prefer") || l.contains("like") || l.contains("hate") || l.contains("favorite") {
+    } else if l.contains("prefer")
+        || l.contains("like")
+        || l.contains("hate")
+        || l.contains("favorite")
+    {
         "preference"
     } else if l.contains("decid") || l.contains("choose") || l.contains("plan") {
         "decision"
@@ -558,7 +626,10 @@ fn parse_trailing_duration(s: &str) -> Option<(u64, String)> {
     let after = s.get(idx + 4..)?.trim();
     let mut parts = after.split_whitespace();
     let num = word_to_num(parts.next()?)?;
-    let unit = parts.next()?.trim_end_matches(&[',', '.', '!'][..]).to_ascii_lowercase();
+    let unit = parts
+        .next()?
+        .trim_end_matches(&[',', '.', '!'][..])
+        .to_ascii_lowercase();
     let mult = if unit.starts_with("sec") || unit == "s" {
         1
     } else if unit.starts_with("min") || unit == "m" {
@@ -571,8 +642,13 @@ fn parse_trailing_duration(s: &str) -> Option<(u64, String)> {
 
     let mut task = before;
     for lead in [
-        "remind me to ", "remind me about ", "remind me ",
-        "remember that i want to ", "remember to ", "remember that ", "remember ",
+        "remind me to ",
+        "remind me about ",
+        "remind me ",
+        "remember that i want to ",
+        "remember to ",
+        "remember that ",
+        "remember ",
     ] {
         if let Some(rest) = strip_ascii_prefix_ci(task, lead) {
             if !rest.is_empty() {
@@ -605,7 +681,11 @@ fn parse_duration_and_task(s: &str) -> Option<(u64, String)> {
     let mut rest_words: Vec<&str> = parts.collect();
     if rest_words
         .first()
-        .map(|w| w.eq_ignore_ascii_case("to") || w.eq_ignore_ascii_case("for") || w.eq_ignore_ascii_case("about"))
+        .map(|w| {
+            w.eq_ignore_ascii_case("to")
+                || w.eq_ignore_ascii_case("for")
+                || w.eq_ignore_ascii_case("about")
+        })
         .unwrap_or(false)
     {
         rest_words.remove(0);
@@ -681,5 +761,48 @@ mod tests {
         // Must never panic on Unicode/Malayalam mixed with " in "
         let _ = parse_local_action("remind me എനിക്ക് വെള്ളം in 20 sec");
         let _ = parse_local_action("remember മലയാളം in 10 seconds");
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    #[test]
+    fn overlapping_and_overdue_reminders() {
+        let mut items = [0, 0, 5].map(|repeat_secs| ReminderItem {
+            id: 1,
+            text: "ping".into(),
+            due_unix: 5,
+            done: false,
+            repeat_secs,
+        });
+        for i in 0..3 {
+            assert_eq!(
+                take_next_due(&mut items, 1_000_000_000).as_deref(),
+                Some("ping")
+            );
+            assert_eq!(items.iter().filter(|r| r.done).count(), (i + 1).min(2));
+        }
+        assert_eq!(items[2].due_unix, 1_000_000_005);
+        assert!(take_next_due(&mut items, 1_000_000_000).is_none());
+    }
+
+    #[test]
+    fn clearing_removes_previous_chat_only() {
+        let dir =
+            std::env::temp_dir().join(format!("laila-test-{}-{}", std::process::id(), now_unix()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("history.txt");
+        write_with_backup(&path, "one").unwrap();
+        write_with_backup(&path, "two").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("backups/history.txt.bak")).unwrap(),
+            "one"
+        );
+        fs::write(dir.join("tasks.txt"), "keep").unwrap();
+        assert!(remove_history_files(&dir));
+        assert!(!path.exists() && !dir.join("backups/history.txt.bak").exists());
+        assert_eq!(fs::read_to_string(dir.join("tasks.txt")).unwrap(), "keep");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

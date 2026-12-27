@@ -27,7 +27,16 @@ fn install_crash_logger() {
             let dir = std::path::PathBuf::from(appdata).join("Laila");
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join("crash.log");
-            let msg = format!("[{}] PANIC: {}\n", memory::now_unix(), info);
+            let location = info
+                .location()
+                .map(|l| format!("{}:{}", l.file(), l.line()))
+                .unwrap_or_default();
+            let msg = format!(
+                "[{}] Panic in {} at {}\n",
+                memory::now_unix(),
+                std::thread::current().name().unwrap_or("worker"),
+                location
+            );
             let _ = std::fs::write(path, msg);
         }
     }));
@@ -39,11 +48,13 @@ fn main() {
     win32::enable_per_monitor_dpi_v2();
 
     // Prevent duplicate instances of Laila.
-    let _instance_guard = match win32::SingleInstanceGuard::acquire("Local\\com.parvathy.laila.companion") {
-        Some(g) => g,
-        None => return,
-    };
+    let _instance_guard =
+        match win32::SingleInstanceGuard::acquire("Local\\com.parvathy.laila.companion") {
+            Some(g) => g,
+            None => return,
+        };
 
+    let _apartment = win32::Apartment::init();
     let mut app = app::LailaApp::new().expect("failed to initialize Laila window");
     app.run();
 }

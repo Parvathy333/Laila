@@ -1,3 +1,4 @@
+#![allow(clippy::upper_case_acronyms)] // Match the Windows SDK type names.
 use std::ffi::c_void;
 use std::ptr;
 
@@ -86,7 +87,10 @@ pub struct HttpResponse {
 }
 
 pub fn sanitize_header_value(val: &str) -> String {
-    val.trim().chars().filter(|&c| c != '\r' && c != '\n').collect()
+    val.trim()
+        .chars()
+        .filter(|&c| c != '\r' && c != '\n')
+        .collect()
 }
 
 pub fn post_json_bytes(
@@ -132,17 +136,6 @@ pub fn post_azure_ssml_bytes(
     post_raw_bytes(host, path, &headers, ssml.as_bytes())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sanitizes_header_crlf_injection() {
-        assert_eq!(sanitize_header_value("  abc\r\nInjected: 1\n "), "abcInjected: 1");
-        assert_eq!(sanitize_header_value("gsk_clean123"), "gsk_clean123");
-    }
-}
-
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024; // 16 MB safety cap
 
 struct HInternetGuard(HINTERNET);
@@ -163,6 +156,19 @@ fn post_raw_bytes(
     extra_headers: &str,
     body: &[u8],
 ) -> Result<(u32, Vec<u8>), String> {
+    request(host, path, Some((extra_headers, body)))
+}
+
+// GET and POST share response validation, time bounds and WinHTTP handle ownership.
+fn request(host: &str, path: &str, post: Option<(&str, &[u8])>) -> Result<(u32, Vec<u8>), String> {
+    let (verb, cap, timeout) = match post {
+        None => ("GET", 256 * 1024, 8000),
+        Some(_) if host.ends_with(".tts.speech.microsoft.com") => {
+            ("POST", MAX_RESPONSE_BYTES, 12000)
+        }
+        Some(_) => ("POST", MAX_RESPONSE_BYTES, 30000),
+    };
+    let started = std::time::Instant::now();
     unsafe {
         let agent = wide_null("Laila/0.4");
         let h_session = HInternetGuard(WinHttpOpen(
@@ -175,7 +181,9 @@ fn post_raw_bytes(
         if h_session.0.is_null() {
             return Err("WinHttpOpen failed".to_string());
         }
-        let _ = WinHttpSetTimeouts(h_session.0, 8000, 10000, 20000, 30000);
+        if WinHttpSetTimeouts(h_session.0, 5000, 6000, timeout.min(20000), timeout) == 0 {
+            return Err("Could not set network timeout".into());
+        }
 
         let w_host = wide_null(host);
         let h_conn = HInternetGuard(WinHttpConnect(
@@ -188,7 +196,7 @@ fn post_raw_bytes(
             return Err("WinHttpConnect failed".to_string());
         }
 
-        let w_verb = wide_null("POST");
+        let w_verb = wide_null(verb);
         let w_path = wide_null(path);
         let h_req = HInternetGuard(WinHttpOpenRequest(
             h_conn.0,
@@ -203,23 +211,22 @@ fn post_raw_bytes(
             return Err("WinHttpOpenRequest failed".to_string());
         }
 
-        let w_headers = wide_null(extra_headers);
-        let _ = WinHttpAddRequestHeaders(
-            h_req.0,
-            w_headers.as_ptr(),
-            u32::MAX,
-            WINHTTP_ADDREQ_FLAG_ADD,
-        );
-
-        let sent = WinHttpSendRequest(
-            h_req.0,
-            ptr::null(),
-            0,
-            body.as_ptr() as *mut c_void,
-            body.len() as u32,
-            body.len() as u32,
-            0,
-        );
+        let (data, len) = if let Some((headers, body)) = post {
+            let headers = wide_null(headers);
+            if WinHttpAddRequestHeaders(
+                h_req.0,
+                headers.as_ptr(),
+                u32::MAX,
+                WINHTTP_ADDREQ_FLAG_ADD,
+            ) == 0
+            {
+                return Err("Could not set request headers".into());
+            }
+            (body.as_ptr() as *mut c_void, body.len() as u32)
+        } else {
+            (ptr::null_mut(), 0)
+        };
+        let sent = WinHttpSendRequest(h_req.0, ptr::null(), 0, data, len, len, 0);
         if sent == 0 {
             return Err("Network request failed (check internet connection)".to_string());
         }
@@ -230,24 +237,33 @@ fn post_raw_bytes(
 
         let mut status: u32 = 0;
         let mut status_len = std::mem::size_of::<u32>() as u32;
-        let _ = WinHttpQueryHeaders(
+        if WinHttpQueryHeaders(
             h_req.0,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             ptr::null(),
             &mut status as *mut u32 as *mut c_void,
             &mut status_len,
             ptr::null_mut(),
-        );
+        ) == 0
+        {
+            return Err("HTTP status unavailable".into());
+        }
 
         let mut resp_bytes: Vec<u8> = Vec::new();
         loop {
+            if started.elapsed().as_secs() >= 60 {
+                return Err("Network timeout".into());
+            }
             let mut avail: u32 = 0;
-            if WinHttpQueryDataAvailable(h_req.0, &mut avail) == 0 || avail == 0 {
+            if WinHttpQueryDataAvailable(h_req.0, &mut avail) == 0 {
+                return Err("Incomplete response".into());
+            }
+            if avail == 0 {
                 break;
             }
-            let remaining = MAX_RESPONSE_BYTES.saturating_sub(resp_bytes.len());
+            let remaining = cap.saturating_sub(resp_bytes.len());
             if remaining == 0 {
-                break;
+                return Err("Response exceeds size limit".into());
             }
             let to_read = (avail as usize).min(remaining) as u32;
             let start = resp_bytes.len();
@@ -260,6 +276,9 @@ fn post_raw_bytes(
                 &mut read,
             ) == 0
             {
+                return Err("Response read failed".into());
+            }
+            if read == 0 {
                 resp_bytes.truncate(start);
                 break;
             }
@@ -270,7 +289,12 @@ fn post_raw_bytes(
     }
 }
 
-pub fn post_json(host: &str, path: &str, bearer: &str, json_body: &str) -> Result<HttpResponse, String> {
+pub fn post_json(
+    host: &str,
+    path: &str,
+    bearer: &str,
+    json_body: &str,
+) -> Result<HttpResponse, String> {
     let (status, bytes) = post_json_bytes(host, path, bearer, json_body)?;
     Ok(HttpResponse {
         status,
@@ -280,97 +304,11 @@ pub fn post_json(host: &str, path: &str, bearer: &str, json_body: &str) -> Resul
 
 /// Minimal HTTPS GET request (used on-demand for live weather / web facts).
 pub fn get_text(host: &str, path: &str) -> Result<HttpResponse, String> {
-    unsafe {
-        let agent = wide_null("Laila/0.4");
-        let h_session = HInternetGuard(WinHttpOpen(
-            agent.as_ptr(),
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            ptr::null(),
-            ptr::null(),
-            0,
-        ));
-        if h_session.0.is_null() {
-            return Err("WinHttpOpen failed".to_string());
-        }
-        let _ = WinHttpSetTimeouts(h_session.0, 5000, 6000, 6000, 8000);
-
-        let w_host = wide_null(host);
-        let h_conn = HInternetGuard(WinHttpConnect(
-            h_session.0,
-            w_host.as_ptr(),
-            INTERNET_DEFAULT_HTTPS_PORT,
-            0,
-        ));
-        if h_conn.0.is_null() {
-            return Err("WinHttpConnect failed".to_string());
-        }
-
-        let w_verb = wide_null("GET");
-        let w_path = wide_null(path);
-        let h_req = HInternetGuard(WinHttpOpenRequest(
-            h_conn.0,
-            w_verb.as_ptr(),
-            w_path.as_ptr(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ));
-        if h_req.0.is_null() {
-            return Err("WinHttpOpenRequest failed".to_string());
-        }
-
-        if WinHttpSendRequest(h_req.0, ptr::null(), 0, ptr::null_mut(), 0, 0, 0) == 0 {
-            return Err("GET request failed".to_string());
-        }
-        if WinHttpReceiveResponse(h_req.0, ptr::null_mut()) == 0 {
-            return Err("No response".to_string());
-        }
-
-        let mut status: u32 = 0;
-        let mut status_len = std::mem::size_of::<u32>() as u32;
-        let _ = WinHttpQueryHeaders(
-            h_req.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            ptr::null(),
-            &mut status as *mut u32 as *mut c_void,
-            &mut status_len,
-            ptr::null_mut(),
-        );
-
-        let mut resp_bytes: Vec<u8> = Vec::new();
-        let cap: usize = 256 * 1024; // 256 KB cap for web/API summaries
-        loop {
-            let mut avail: u32 = 0;
-            if WinHttpQueryDataAvailable(h_req.0, &mut avail) == 0 || avail == 0 {
-                break;
-            }
-            let remaining = cap.saturating_sub(resp_bytes.len());
-            if remaining == 0 {
-                break;
-            }
-            let to_read = (avail as usize).min(remaining) as u32;
-            let start = resp_bytes.len();
-            resp_bytes.resize(start + to_read as usize, 0);
-            let mut read: u32 = 0;
-            if WinHttpReadData(
-                h_req.0,
-                resp_bytes[start..].as_mut_ptr() as *mut c_void,
-                to_read,
-                &mut read,
-            ) == 0
-            {
-                resp_bytes.truncate(start);
-                break;
-            }
-            resp_bytes.truncate(start + read as usize);
-        }
-
-        Ok(HttpResponse {
-            status,
-            body: String::from_utf8_lossy(&resp_bytes).into_owned(),
-        })
-    }
+    let (status, bytes) = request(host, path, None)?;
+    Ok(HttpResponse {
+        status,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    })
 }
 
 pub fn post_multipart_wav(
@@ -443,4 +381,18 @@ pub fn post_multipart_wav(
         status,
         body: String::from_utf8_lossy(&bytes).into_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_header_crlf_injection() {
+        assert_eq!(
+            sanitize_header_value("  abc\r\nInjected: 1\n "),
+            "abcInjected: 1"
+        );
+        assert_eq!(sanitize_header_value("gsk_clean123"), "gsk_clean123");
+    }
 }

@@ -107,6 +107,7 @@ impl Img {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
     fn triangle(&mut self, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, c: Rgba) {
         let s = self.size as i32;
         let edge = |x0: f32, y0: f32, x1: f32, y1: f32, px: f32, py: f32| {
@@ -157,7 +158,7 @@ impl Img {
     /// Encodes as bottom-up 32-bit BGRA BMP image data for an ICO directory entry.
     fn to_ico_bmp(&self) -> Vec<u8> {
         let s = self.size;
-        let and_row = ((s + 31) / 32) * 4;
+        let and_row = s.div_ceil(32) * 4;
         let mut out = Vec::with_capacity(40 + (s * s * 4 + and_row * s) as usize);
         // BITMAPINFOHEADER (height is doubled to include AND mask)
         out.extend_from_slice(&40u32.to_le_bytes());
@@ -210,13 +211,61 @@ fn render_laila_icon(size: u32) -> Img {
     img.ellipse(cx - 10.0 * u, 14.0 * u, 22.0 * u, 10.0 * u, bg_hi);
 
     // Cute cat ears
-    img.triangle(13.0 * u, 30.0 * u, 19.0 * u, 9.0 * u, 29.0 * u, 21.0 * u, outline);
-    img.triangle(15.8 * u, 28.0 * u, 19.5 * u, 13.5 * u, 26.8 * u, 21.5 * u, white);
-    img.triangle(17.8 * u, 26.0 * u, 19.8 * u, 17.5 * u, 24.4 * u, 22.0 * u, ear_inner);
+    img.triangle(
+        13.0 * u,
+        30.0 * u,
+        19.0 * u,
+        9.0 * u,
+        29.0 * u,
+        21.0 * u,
+        outline,
+    );
+    img.triangle(
+        15.8 * u,
+        28.0 * u,
+        19.5 * u,
+        13.5 * u,
+        26.8 * u,
+        21.5 * u,
+        white,
+    );
+    img.triangle(
+        17.8 * u,
+        26.0 * u,
+        19.8 * u,
+        17.5 * u,
+        24.4 * u,
+        22.0 * u,
+        ear_inner,
+    );
 
-    img.triangle(51.0 * u, 30.0 * u, 45.0 * u, 9.0 * u, 35.0 * u, 21.0 * u, outline);
-    img.triangle(48.2 * u, 28.0 * u, 44.5 * u, 13.5 * u, 37.2 * u, 21.5 * u, white);
-    img.triangle(46.2 * u, 26.0 * u, 44.2 * u, 17.5 * u, 39.6 * u, 22.0 * u, ear_inner);
+    img.triangle(
+        51.0 * u,
+        30.0 * u,
+        45.0 * u,
+        9.0 * u,
+        35.0 * u,
+        21.0 * u,
+        outline,
+    );
+    img.triangle(
+        48.2 * u,
+        28.0 * u,
+        44.5 * u,
+        13.5 * u,
+        37.2 * u,
+        21.5 * u,
+        white,
+    );
+    img.triangle(
+        46.2 * u,
+        26.0 * u,
+        44.2 * u,
+        17.5 * u,
+        39.6 * u,
+        22.0 * u,
+        ear_inner,
+    );
 
     // Head
     img.ellipse(cx, 35.5 * u, 20.8 * u, 17.6 * u, outline);

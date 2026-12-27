@@ -91,7 +91,10 @@ pub fn parse_focus_command(raw: &str) -> Option<FocusCommand> {
     {
         return Some(FocusCommand::Stop);
     }
-    if low.contains("focus status") || low.contains("focus time left") || low.contains("pomodoro left") {
+    if low.contains("focus status")
+        || low.contains("focus time left")
+        || low.contains("pomodoro left")
+    {
         return Some(FocusCommand::Status);
     }
     let mentions_focus = low.contains("focus mode")
@@ -100,18 +103,32 @@ pub fn parse_focus_command(raw: &str) -> Option<FocusCommand> {
         || low.contains("focus timer")
         || low.contains("pomodoro")
         || low.contains("study session")
-        || (low.contains("focus") && (low.contains("min") || low.contains("hour")));
+        || (low.contains("focus")
+            && (low.contains("min") || low.contains("hour") || low.contains("hr")));
     if mentions_focus {
         if low.contains("half an hour") || low.contains("half hour") {
             return Some(FocusCommand::Start(30));
         }
-        // Check numeric digits first.
-        if let Some(m) = low
-            .split(|c: char| !c.is_ascii_digit())
-            .find_map(|tok| tok.parse::<u32>().ok())
-            .filter(|&m| (1..=180).contains(&m))
-        {
-            return Some(FocusCommand::Start(m));
+        // Numeric and spoken hours use the same unit conversion.
+        let mut words = low
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|s| !s.is_empty());
+        while let Some(token) = words.next() {
+            let digits = token.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            if let Ok(n) = digits.parse::<u32>() {
+                let suffix = &token[digits.len()..];
+                let unit = if suffix.is_empty() {
+                    words.next().unwrap_or("")
+                } else {
+                    suffix
+                };
+                let mins = if matches!(unit, "h" | "hr" | "hrs" | "hour" | "hours") {
+                    n.saturating_mul(60)
+                } else {
+                    n
+                };
+                return Some(FocusCommand::Start(mins.clamp(1, 180)));
+            }
         }
         // Also parse spoken number words (e.g. "two minutes", "five minute", "one hour").
         let tokens: Vec<&str> = low
@@ -121,7 +138,11 @@ pub fn parse_focus_command(raw: &str) -> Option<FocusCommand> {
         for win in tokens.windows(2) {
             if win[1].starts_with("min") || win[1].starts_with("hour") {
                 if let Some(n) = word_to_number(win[0]) {
-                    let mins = if win[1].starts_with("hour") { n * 60 } else { n };
+                    let mins = if win[1].starts_with("hour") {
+                        n * 60
+                    } else {
+                        n
+                    };
                     return Some(FocusCommand::Start(mins.clamp(1, 180)));
                 }
             }
@@ -134,20 +155,21 @@ pub fn parse_focus_command(raw: &str) -> Option<FocusCommand> {
 /// Detects one-shot clipboard requests (never polls clipboard in the background).
 pub fn is_clipboard_query(raw: &str) -> bool {
     let low = raw.trim().to_ascii_lowercase();
-    low.contains("what i copied")
-        || low.contains("what did i copy")
-        || low.contains("my clipboard")
-        || low.contains("from clipboard")
-        || low.contains("clipboard")
-        || low.contains("copied")
-        || low.contains("copy text")
-        || low.contains("copy code")
-        || low.contains("copy error")
-        || low.contains("the copy")
-        || low.contains("summarize this")
-        || low.contains("explain this")
-        || low.contains("translate this")
-        || low.contains("what does this say")
+    [
+        "what i copied",
+        "what did i copy",
+        "my clipboard",
+        "from clipboard",
+        "from the clipboard",
+        "the copy text",
+        "copied text",
+        "copied code",
+        "read clipboard",
+        "summarize clipboard",
+        "translate clipboard",
+    ]
+    .iter()
+    .any(|phrase| low.contains(phrase))
 }
 
 /// Detects one-shot daily / morning briefing requests.
@@ -164,9 +186,7 @@ pub fn is_briefing_query(raw: &str) -> bool {
 /// Note: "what am I working on?" is handled by `vision::is_screen_query` so Laila can actually look.
 pub fn is_active_window_query(raw: &str) -> bool {
     let low = raw.trim().to_ascii_lowercase();
-    low.contains("what window")
-        || low.contains("active window")
-        || low.contains("what app am i")
+    low.contains("what window") || low.contains("active window") || low.contains("what app am i")
 }
 
 /// Safe allowlisted targets for quick voice/text app launching via `ShellExecuteW`.
@@ -222,7 +242,7 @@ impl LaunchTarget {
         }
     }
 
-    pub fn launch(self) {
+    pub fn launch(self) -> bool {
         let target: String = match self {
             LaunchTarget::Edge => "msedge.exe".to_string(),
             LaunchTarget::Chrome => "chrome.exe".to_string(),
@@ -232,15 +252,24 @@ impl LaunchTarget {
             LaunchTarget::GoogleDrive => "https://drive.google.com".to_string(),
             LaunchTarget::GitHub => "https://github.com".to_string(),
             LaunchTarget::YouTube => "https://www.youtube.com".to_string(),
-            LaunchTarget::VSCode => "code".to_string(),
+            LaunchTarget::VSCode => "Code.exe".to_string(),
             LaunchTarget::Downloads => {
-                format!("{}\\Downloads", std::env::var("USERPROFILE").unwrap_or_default())
+                format!(
+                    "{}\\Downloads",
+                    std::env::var("USERPROFILE").unwrap_or_default()
+                )
             }
             LaunchTarget::Desktop => {
-                format!("{}\\Desktop", std::env::var("USERPROFILE").unwrap_or_default())
+                format!(
+                    "{}\\Desktop",
+                    std::env::var("USERPROFILE").unwrap_or_default()
+                )
             }
             LaunchTarget::Documents => {
-                format!("{}\\Documents", std::env::var("USERPROFILE").unwrap_or_default())
+                format!(
+                    "{}\\Documents",
+                    std::env::var("USERPROFILE").unwrap_or_default()
+                )
             }
             LaunchTarget::Explorer => "explorer.exe".to_string(),
             LaunchTarget::Calculator => "calc.exe".to_string(),
@@ -252,9 +281,7 @@ impl LaunchTarget {
             LaunchTarget::Settings => "ms-settings:".to_string(),
             LaunchTarget::TaskManager => "taskmgr.exe".to_string(),
         };
-        if !target.is_empty() {
-            win32::open_uri(&target);
-        }
+        win32::open_uri(&target)
     }
 
     pub fn from_name(name: &str) -> Option<LaunchTarget> {
@@ -271,7 +298,10 @@ impl LaunchTarget {
             Some(LaunchTarget::GitHub)
         } else if low.contains("youtube") {
             Some(LaunchTarget::YouTube)
-        } else if low.contains("vscode") || low.contains("vs code") || low.contains("visual studio code") {
+        } else if low.contains("vscode")
+            || low.contains("vs code")
+            || low.contains("visual studio code")
+        {
             Some(LaunchTarget::VSCode)
         } else if low.contains("download") {
             Some(LaunchTarget::Downloads)
@@ -322,7 +352,10 @@ pub fn parse_launch_command(raw: &str) -> Option<LaunchTarget> {
     {
         return None;
     }
-    if !(low.contains("open ") || low.contains("launch ") || low.contains("start ") || low.contains("go to ") || low.contains("go into ")) {
+    if !["open ", "launch ", "start ", "go to ", "go into "]
+        .iter()
+        .any(|verb| command_text(&low).starts_with(verb))
+    {
         return None;
     }
     LaunchTarget::from_name(&low)
@@ -349,45 +382,202 @@ pub enum WebSearch {
 }
 
 impl WebSearch {
-    pub fn open(&self) {
+    pub fn url(&self) -> String {
         match self {
-            WebSearch::Google(q) => {
-                win32::open_uri(&format!("https://www.google.com/search?q={}", url_encode(q)));
+            Self::Google(q) => format!("https://www.google.com/search?q={}", url_encode(q)),
+            Self::YouTube(q) => format!(
+                "https://www.youtube.com/results?search_query={}",
+                url_encode(q)
+            ),
+        }
+    }
+    pub fn open(&self) -> bool {
+        win32::open_uri(&self.url())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Navigation {
+    pub browser: Option<&'static str>,
+    pub url: String,
+}
+
+fn site(raw: &str) -> Option<String> {
+    let raw = raw.trim().trim_end_matches(['.', ',', '!', '?']);
+    let low = raw.to_ascii_lowercase();
+    let alias = match low.as_str() {
+        "youtube" => "www.youtube.com",
+        "google" => "www.google.com",
+        "google forms" => "forms.google.com",
+        "gmail" => "mail.google.com",
+        "google drive" => "drive.google.com",
+        "github" => "github.com",
+        "wikipedia" => "www.wikipedia.org",
+        "reddit" => "www.reddit.com",
+        "stackoverflow" | "stack overflow" => "stackoverflow.com",
+        _ => "",
+    };
+    if !alias.is_empty() {
+        return Some(format!("https://{alias}"));
+    }
+    let rest = low
+        .strip_prefix("https://")
+        .or_else(|| low.strip_prefix("http://"))
+        .unwrap_or(&low);
+    let host = rest.split(['/', '?', '#']).next()?;
+    let (_, tld) = host.rsplit_once('.')?;
+    if tld.len() < 2
+        || !tld.bytes().all(|b| b.is_ascii_alphabetic())
+        || matches!(tld, "exe" | "cmd" | "bat" | "ps1" | "msi" | "lnk")
+        || !host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        || raw
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>'))
+    {
+        return None;
+    }
+    if rest.len() == raw.len() {
+        Some(format!("https://{raw}"))
+    } else {
+        Some(raw.to_owned())
+    }
+}
+
+pub fn command_text(raw: &str) -> &str {
+    let mut text = raw.trim();
+    for prefix in [
+        "hey laila, ",
+        "hey laila ",
+        "laila, ",
+        "laila ",
+        "can you ",
+        "could you ",
+        "please ",
+    ] {
+        if text.to_ascii_lowercase().starts_with(prefix) {
+            text = text[prefix.len()..].trim();
+        }
+    }
+    text
+}
+pub fn navigation(raw: &str) -> Option<Navigation> {
+    let mut text = command_text(raw).trim_end_matches(['.', '!', '?']).trim();
+    let mut browser = None;
+    for (name, exe) in [
+        ("google chrome", "chrome.exe"),
+        ("chrome", "chrome.exe"),
+        ("microsoft edge", "msedge.exe"),
+        ("edge", "msedge.exe"),
+    ] {
+        for connector in [" in ", " on ", " using "] {
+            let suffix = format!("{connector}{name}");
+            if text.to_ascii_lowercase().ends_with(&suffix) {
+                browser = Some(exe);
+                text = text[..text.len() - suffix.len()].trim();
             }
-            WebSearch::YouTube(q) => {
-                win32::open_uri(&format!(
-                    "https://www.youtube.com/results?search_query={}",
-                    url_encode(q)
-                ));
+        }
+        for verb in ["open ", "launch ", "go to ", "start ", "use ", ""] {
+            let first = format!("{verb}{name}");
+            if text.to_ascii_lowercase().starts_with(&first) {
+                let rest = &text[first.len()..];
+                if !rest.starts_with([' ', ',']) {
+                    continue;
+                }
+                let rest = rest.trim_start_matches([' ', ',']);
+                let low = rest.to_ascii_lowercase();
+                let rest = if low.starts_with("and then ") {
+                    &rest[9..]
+                } else if low.starts_with("and ") {
+                    &rest[4..]
+                } else {
+                    rest
+                };
+                text = rest.trim();
+                browser = Some(exe);
+                break;
             }
         }
     }
+    let low = text.to_ascii_lowercase();
+    for prefix in [
+        "go into ",
+        "go to ",
+        "visit ",
+        "navigate to ",
+        "open website ",
+        "open the website ",
+        "open ",
+    ] {
+        if low.starts_with(prefix) {
+            let dest = text[prefix.len()..].trim();
+            let spoken = dest.replace(" dot ", ".");
+            if let Some(url) = site(&spoken) {
+                return Some(Navigation { browser, url });
+            }
+            if browser.is_some() && !dest.is_empty() {
+                return Some(Navigation {
+                    browser,
+                    url: WebSearch::Google(dest.to_string()).url(),
+                });
+            }
+            return None;
+        }
+    }
+    // Preserve the requested search engine for "search for ... on YouTube".
+    if let Some(query) = low.strip_suffix(" on youtube") {
+        for prefix in ["search for ", "search ", "play "] {
+            if query.starts_with(prefix) {
+                let terms = text[prefix.len()..query.len()].trim();
+                if !terms.is_empty() {
+                    return Some(Navigation {
+                        browser,
+                        url: WebSearch::YouTube(terms.to_owned()).url(),
+                    });
+                }
+            }
+        }
+    }
+    let search = parse_search_command(text).or_else(|| {
+        let prefix = ["search for ", "search ", "look up "]
+            .into_iter()
+            .find(|p| low.starts_with(p))?;
+        let query = text[prefix.len()..].trim();
+        if query.is_empty() {
+            return None;
+        }
+        Some(WebSearch::Google(query.to_owned()))
+    })?;
+    Some(Navigation {
+        browser,
+        url: search.url(),
+    })
 }
 
 pub fn parse_search_command(raw: &str) -> Option<WebSearch> {
     let trimmed = raw.trim().trim_end_matches(['?', '.', '!']);
     let low = trimmed.to_ascii_lowercase();
-    for prefix in [
-        "search youtube for ",
-        "youtube search ",
-        "play on youtube ",
-    ] {
-        if let Some(pos) = low.find(prefix) {
-            let q = trimmed.get(pos + prefix.len()..).unwrap_or("").trim();
+    for prefix in ["search youtube for ", "youtube search ", "play on youtube "] {
+        if low.starts_with(prefix) {
+            let q = trimmed[prefix.len()..].trim();
             if !q.is_empty() {
                 return Some(WebSearch::YouTube(q.to_string()));
             }
         }
     }
-    for prefix in [
-        "search google for ",
-        "google search ",
-        "search for ",
-        "google ",
-    ] {
-        if let Some(pos) = low.find(prefix) {
-            let q = trimmed.get(pos + prefix.len()..).unwrap_or("").trim();
-            if !q.is_empty() && !q.eq_ignore_ascii_case("forms") && !q.eq_ignore_ascii_case("chrome") {
+    for prefix in ["search google for ", "google search ", "google "] {
+        if low.starts_with(prefix) {
+            let q = trimmed[prefix.len()..].trim();
+            if !q.is_empty()
+                && !q.eq_ignore_ascii_case("forms")
+                && !q.eq_ignore_ascii_case("chrome")
+            {
                 return Some(WebSearch::Google(q.to_string()));
             }
         }
@@ -439,7 +629,7 @@ pub fn format_tray_tip(
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(secs) = focus_secs_left {
-        let mins = (secs + 59) / 60;
+        let mins = secs.div_ceil(60);
         parts.push(format!("Focus: {}m left", mins));
     }
     if pending_tasks > 0 {
@@ -485,6 +675,84 @@ mod tests {
     use super::*;
 
     #[test]
+    fn routes_explicit_web_commands_only() {
+        for cmd in [
+            "Go to Chrome and search for Rust & C++.",
+            "Open Google Chrome, search Google for Rust & C++",
+            "search Rust & C++ in chrome",
+        ] {
+            let nav = navigation(cmd).unwrap();
+            assert_eq!(nav.browser, Some("chrome.exe"));
+            assert_eq!(nav.url, "https://www.google.com/search?q=Rust+%26+C%2B%2B");
+        }
+        assert_eq!(
+            navigation("open Chrome and go to example.com/Test")
+                .unwrap()
+                .url,
+            "https://example.com/Test"
+        );
+        assert_eq!(
+            navigation("open github dot com in Chrome").unwrap().url,
+            "https://github.com"
+        );
+        assert_eq!(
+            navigation("open Microsoft Edge and go into Gmail")
+                .unwrap()
+                .browser,
+            Some("msedge.exe")
+        );
+        assert_eq!(
+            navigation("search cats on YouTube").unwrap().url,
+            "https://www.youtube.com/results?search_query=cats"
+        );
+        assert!(navigation("open Chrome and search YouTube for മലയാളം")
+            .unwrap()
+            .url
+            .contains("search_query=%"));
+        assert_eq!(
+            navigation("open chrome and search for funny cats on youtube")
+                .unwrap()
+                .url,
+            "https://www.youtube.com/results?search_query=funny+cats"
+        );
+        assert!(parse_launch_command("please don't open notepad").is_none());
+        for invalid in [
+            "open file:///x",
+            "go to javascript:alert(1)",
+            "open https://user@example.org",
+            "open test.exe",
+            "open calc.exe",
+            "how do I search for something?",
+            "open https://example.org/\" --flag",
+        ] {
+            assert!(navigation(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn clipboard_needs_intent_and_hours_are_hours() {
+        for s in [
+            "explain this Rust syntax",
+            "what is the clipboard?",
+            "I copied it yesterday",
+            "summarize this",
+            "translate this",
+        ] {
+            assert!(!is_clipboard_query(s));
+        }
+        for s in [
+            "start a 1 hour focus session",
+            "one hour focus session",
+            "focus mode for 1hr",
+        ] {
+            assert!(matches!(
+                parse_focus_command(s),
+                Some(FocusCommand::Start(60))
+            ));
+        }
+    }
+
+    #[test]
     fn parses_focus_commands_cleanly() {
         assert!(matches!(
             parse_focus_command("start a 25 min focus session"),
@@ -507,17 +775,35 @@ mod tests {
 
     #[test]
     fn parses_safe_launch_allowlist_only() {
-        assert_eq!(parse_launch_command("open GitHub"), Some(LaunchTarget::GitHub));
-        assert_eq!(parse_launch_command("Hey Laila, can you open calculator?"), Some(LaunchTarget::Calculator));
-        assert_eq!(parse_launch_command("open Microsoft Edge"), Some(LaunchTarget::Edge));
+        assert_eq!(
+            parse_launch_command("open GitHub"),
+            Some(LaunchTarget::GitHub)
+        );
+        assert_eq!(
+            parse_launch_command("Hey Laila, can you open calculator?"),
+            Some(LaunchTarget::Calculator)
+        );
+        assert_eq!(
+            parse_launch_command("open Microsoft Edge"),
+            Some(LaunchTarget::Edge)
+        );
         assert_eq!(
             parse_launch_command("open Microsoft Edge and go into Gmail"),
             Some(LaunchTarget::Gmail)
         );
         assert_eq!(parse_launch_command("tell me what is open in Edge"), None);
-        assert_eq!(parse_launch_command("open google forms"), Some(LaunchTarget::GoogleForms));
-        assert_eq!(parse_launch_command("launch notepad"), Some(LaunchTarget::Notepad));
-        assert_eq!(parse_launch_command("open downloads"), Some(LaunchTarget::Downloads));
+        assert_eq!(
+            parse_launch_command("open google forms"),
+            Some(LaunchTarget::GoogleForms)
+        );
+        assert_eq!(
+            parse_launch_command("launch notepad"),
+            Some(LaunchTarget::Notepad)
+        );
+        assert_eq!(
+            parse_launch_command("open downloads"),
+            Some(LaunchTarget::Downloads)
+        );
         assert_eq!(parse_launch_command("open cmd.exe /c del *"), None);
     }
 

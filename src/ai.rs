@@ -120,7 +120,15 @@ pub fn proactive_line(
          Do NOT assume the screen is silent or that P is AFK/away. Never say 'How can I help'. Natural casual English (or a sweet short Malayalam line), no emojis, 1 short sentence.",
         time_label
     );
-    let raw = chat(provider, api_key, model, personality, extra_context, &[], &prompt)?;
+    let raw = chat(
+        provider,
+        api_key,
+        model,
+        personality,
+        extra_context,
+        &[],
+        &prompt,
+    )?;
     Ok(extract_action_tags(&raw).clean_text)
 }
 
@@ -328,6 +336,9 @@ pub fn chat_with_image(
         }
     }
 
+    if api_key.is_empty() {
+        return Err("Gemini vision unavailable".into());
+    }
     let data_url = format!("data:image/png;base64,{}", png_base64);
     let body = format!(
         "{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":{}}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":{}}}}}]}}],\"temperature\":0.6,\"max_tokens\":220}}",
@@ -408,7 +419,7 @@ pub fn transcribe_wav(
     language: &str,
     wav_bytes: &[u8],
 ) -> Result<String, String> {
-    if language != "en" {
+    if language != "en" || api_key.is_empty() {
         if let Some(gemini_key) = crate::secrets::load_key("gemini") {
             if let Ok(text) = transcribe_gemini_wav(&gemini_key, language, wav_bytes) {
                 if !text.trim().is_empty() {
@@ -418,6 +429,9 @@ pub fn transcribe_wav(
         }
     }
 
+    if api_key.is_empty() {
+        return Err("Gemini transcription unavailable".into());
+    }
     // Fallback: Groq Whisper large-v3 (with automatic backup Groq key failover).
     let prompt = match language {
         "ml" => "മലയാളം, എന്താ വിശേഷം, സുഖമാണോ, ശരി, അടിപൊളി, പറയൂ, ഇന്ന്, കാലാവസ്ഥ, കൊച്ചി, എവിടെ, ആരാണ്, Parvathy, Laila.",
@@ -516,7 +530,9 @@ fn synthesize_speech_chunk(
         let mut last_err = String::new();
         for attempt in 0..2 {
             match http::post_json_bytes(provider.host(), provider.speech_path(), key, &body) {
-                Ok((status, bytes)) if status < 400 && bytes.len() >= 44 && &bytes[..4] == b"RIFF" => {
+                Ok((status, bytes))
+                    if status < 400 && bytes.len() >= 44 && &bytes[..4] == b"RIFF" =>
+                {
                     return Ok(bytes);
                 }
                 Ok((status, bytes)) => {
@@ -572,7 +588,8 @@ fn extract_wav_header_and_pcm(wav: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     let mut pcm_bytes: Option<&[u8]> = None;
     while pos + 8 <= wav.len() {
         let id = &wav[pos..pos + 4];
-        let sz = u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
+        let sz =
+            u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
         let start = pos + 8;
         let end = start.saturating_add(sz).min(wav.len());
         if id == b"fmt " && end - start >= 16 {
@@ -649,7 +666,6 @@ fn strip_think_tags(s: &str) -> String {
     out
 }
 
-#[cfg(test)]
 pub fn contains_malayalam(text: &str) -> bool {
     text.chars().any(|c| ('\u{0D00}'..='\u{0D7F}').contains(&c))
 }
@@ -687,7 +703,14 @@ pub fn synthesize_azure_tts_wav(
     if clean.is_empty() {
         return Err("Empty speech text".to_string());
     }
-    let reg = if region.trim().is_empty() { "eastasia" } else { region.trim() };
+    let reg = if region.trim().is_empty() {
+        "eastasia"
+    } else {
+        region.trim()
+    };
+    if !valid_azure_region(reg) {
+        return Err("Invalid Azure region".into());
+    }
     let host = format!("{}.tts.speech.microsoft.com", reg);
     let ssml = format!(
         "<speak version='1.0' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'><prosody rate='+4%'>{}</prosody></voice></speak>",
@@ -703,14 +726,14 @@ pub fn synthesize_azure_tts_wav(
     if status < 400 && bytes.len() >= 44 && &bytes[..4] == b"RIFF" {
         Ok(bytes)
     } else {
-        let msg = String::from_utf8_lossy(&bytes);
-        Err(format!("Azure TTS HTTP {}: {}", status, msg.trim()))
+        Err(format!("Azure TTS HTTP {}", status))
     }
 }
 
 /// Lock-free circuit breaker: when Gemini TTS returns HTTP 429, skip it for 5 minutes
 /// so replies fall straight back to Groq Orpheus instead of stalling 3-5 s per turn.
-static GEMINI_TTS_COOLDOWN_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static GEMINI_TTS_COOLDOWN_UNTIL: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 const GEMINI_TTS_COOLDOWN_SECS: u64 = 300;
 
 fn gemini_tts_on_cooldown(now_unix: u64) -> bool {
@@ -825,6 +848,19 @@ fn wrap_pcm_24k_wav(pcm: &[u8]) -> Vec<u8> {
     wav
 }
 
+pub fn valid_azure_region(region: &str) -> bool {
+    !region.is_empty()
+        && region.len() <= 48
+        && region
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+static AZURE_RETRY_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn reset_azure_cooldown() {
+    AZURE_RETRY_AT.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Unified TTS router:
 /// 1) Azure Neural TTS (if configured)
 /// 2) Google Gemini TTS (`Aoede`, natural ChatGPT/Gemini-level voice, Free tier!)
@@ -836,10 +872,15 @@ pub fn synthesize_best_tts_wav(
     azure_region: &str,
     text: &str,
 ) -> Result<Vec<u8>, String> {
-    if let Some(akey) = azure_key {
-        if !akey.trim().is_empty() {
-            if let Ok(wav) = synthesize_azure_tts_wav(azure_region, akey.trim(), text) {
-                return Ok(wav);
+    use std::sync::atomic::Ordering::Relaxed;
+    if let Some(key) = azure_key.filter(|key| !key.is_empty()) {
+        if crate::memory::now_unix() >= AZURE_RETRY_AT.load(Relaxed) {
+            match synthesize_azure_tts_wav(azure_region, key, text) {
+                Ok(wav) => return Ok(wav),
+                Err(e) => {
+                    let delay = if e.contains("429") { 120 } else { 30 };
+                    AZURE_RETRY_AT.store(crate::memory::now_unix() + delay, Relaxed);
+                }
             }
         }
     }
@@ -847,6 +888,9 @@ pub fn synthesize_best_tts_wav(
         if let Ok(wav) = synthesize_gemini_tts_wav(&gkey, text) {
             return Ok(wav);
         }
+    }
+    if groq_key.is_empty() || contains_malayalam(text) {
+        return Err("No suitable speech provider available".into());
     }
     synthesize_speech_wav(provider, groq_key, text)
 }
@@ -859,20 +903,28 @@ mod tests {
     fn detects_malayalam_and_escapes_ssml() {
         assert!(contains_malayalam("നമസ്കാരം P!"));
         assert!(!contains_malayalam("Hey P, enthaa scene?"));
-        assert_eq!(escape_xml_text("a & b < c > \"d\""), "a &amp; b &lt; c &gt; &quot;d&quot;");
+        assert_eq!(
+            escape_xml_text("a & b < c > \"d\""),
+            "a &amp; b &lt; c &gt; &quot;d&quot;"
+        );
     }
 
     #[test]
     fn strips_single_multiple_and_unclosed_think_tags() {
         assert_eq!(strip_think_tags("<think>hmm</think>Hey P!"), "Hey P!");
-        assert_eq!(strip_think_tags("<think>a</think>Hi <think>b</think>there"), "Hi there");
+        assert_eq!(
+            strip_think_tags("<think>a</think>Hi <think>b</think>there"),
+            "Hi there"
+        );
         assert_eq!(strip_think_tags("Sure!<think>trailing thought"), "Sure!");
         assert_eq!(strip_think_tags("I\u{2019}m here\u{2026}"), "I'm here...");
     }
 
     #[test]
     fn extracts_action_tags_cleanly() {
-        let tags = extract_action_tags("Got it! [[MEM:name:Parvathy]] [[REM:120:stretch]] [[TASK:push code]]");
+        let tags = extract_action_tags(
+            "Got it! [[MEM:name:Parvathy]] [[REM:120:stretch]] [[TASK:push code]]",
+        );
         assert_eq!(tags.clean_text, "Got it!");
         assert_eq!(tags.memories.len(), 1);
         assert_eq!(tags.reminders, vec![(120, "stretch".to_string())]);

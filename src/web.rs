@@ -1,14 +1,16 @@
 use crate::http;
 use crate::json;
 
-/// Zero-dependency, no-API-key live web lookup (on-demand only, zero idle RAM).
-/// Supports live weather via `wttr.in` and factual lookups via DuckDuckGo Instant Answer + Wikipedia.
+// Zero-dependency, no-API-key live web lookup (on-demand only, zero idle RAM).
+// Supports live weather via `wttr.in` and factual lookups via DuckDuckGo Instant Answer + Wikipedia.
 
 pub fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             other => {
                 out.push('%');
@@ -21,8 +23,13 @@ pub fn url_encode(s: &str) -> String {
 
 /// Extracts a city name from phrases like "what's the weather today in Kochi" or "weather in London".
 fn extract_weather_city(query: &str) -> Option<String> {
-    let low = query.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
-    if !low.contains("weather") && !low.contains("temperature") && !low.contains("forecast") && !low.contains("rain") {
+    let query = query.trim();
+    let low = query.trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
+    if !low.contains("weather")
+        && !low.contains("temperature")
+        && !low.contains("forecast")
+        && !low.contains("rain")
+    {
         return None;
     }
     if let Some(idx) = low.rfind(" in ") {
@@ -69,8 +76,11 @@ fn should_search_web(query: &str) -> bool {
     TRIGGERS.iter().any(|t| l.contains(t))
 }
 
-fn fetch_weather(city: &str) -> Option<String> {
-    let path = format!("/{}?format=%l:+%C,+%t,+humidity+%h,+wind+%w", url_encode(city));
+pub fn fetch_weather(city: &str) -> Option<String> {
+    let path = format!(
+        "/{}?format=%l:+%C,+%t,+humidity+%h,+wind+%w",
+        url_encode(city)
+    );
     let resp = http::get_text("wttr.in", &path).ok()?;
     if resp.status >= 400 {
         return None;

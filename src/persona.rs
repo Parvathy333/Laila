@@ -90,7 +90,11 @@ pub fn respond(raw: &str, personality: Personality) -> Reply {
     let lower = input.to_ascii_lowercase();
 
     if lower.is_empty() {
-        return Reply::simple(greeting_varied(personality, 1), CompanionState::Reacting, 4.0);
+        return Reply::simple(
+            greeting_varied(personality, 1),
+            CompanionState::Reacting,
+            4.0,
+        );
     }
 
     if lower.contains("be direct") || lower == "direct" || lower.contains("honest mode") {
@@ -112,11 +116,7 @@ pub fn respond(raw: &str, personality: Personality) -> Reply {
         return r;
     }
     if lower.contains("be calm") || lower == "calm" {
-        let mut r = Reply::simple(
-            "Calm mode. Chill and quiet.",
-            CompanionState::Idle,
-            4.0,
-        );
+        let mut r = Reply::simple("Calm mode. Chill and quiet.", CompanionState::Idle, 4.0);
         r.set_personality = Some(Personality::Calm);
         return r;
     }
@@ -133,7 +133,11 @@ pub fn respond(raw: &str, personality: Personality) -> Reply {
     }
 
     if lower == "sleep" || lower.contains("go to sleep") || lower == "nap" {
-        return Reply::simple("Alright, power nap time. Wake me whenever!", CompanionState::Sleeping, 4.0);
+        return Reply::simple(
+            "Alright, power nap time. Wake me whenever!",
+            CompanionState::Sleeping,
+            4.0,
+        );
     }
     if lower == "wake" || lower.contains("wake up") {
         return Reply::simple("I'm up, I'm up!", CompanionState::Reacting, 3.5);
@@ -147,5 +151,9 @@ pub fn respond(raw: &str, personality: Personality) -> Reply {
         return r;
     }
 
-    Reply::simple(greeting_varied(personality, 0), CompanionState::Reacting, 4.0)
+    Reply::simple(
+        greeting_varied(personality, 0),
+        CompanionState::Reacting,
+        4.0,
+    )
 }

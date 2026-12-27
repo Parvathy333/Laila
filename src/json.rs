@@ -1,4 +1,4 @@
-/// Minimal zero-dependency JSON helpers for OpenAI-compatible & Whisper APIs.
+//! Minimal zero-dependency JSON helpers for OpenAI-compatible & Whisper APIs.
 
 pub fn escape_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -53,7 +53,7 @@ fn parse_string(s: &str, start: usize) -> Option<(String, usize)> {
                         // UTF-16 surrogate pair
                         if s.get(i + 1..i + 3) == Some("\\u") {
                             let hex2 = s.get(i + 3..i + 7)?;
-                            if let Ok(low) = u16::from_str_radix(hex2, 16) {
+                            if let Ok(low @ 0xDC00..=0xDFFF) = u16::from_str_radix(hex2, 16) {
                                 let cp = 0x10000
                                     + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
                                 if let Some(ch) = char::from_u32(cp) {

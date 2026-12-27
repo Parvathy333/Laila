@@ -1,4 +1,9 @@
-#![allow(non_snake_case, non_camel_case_types, dead_code, clippy::upper_case_acronyms)]
+#![allow(
+    non_snake_case,
+    non_camel_case_types,
+    dead_code,
+    clippy::upper_case_acronyms
+)]
 
 use std::ffi::c_void;
 use std::ptr;
@@ -30,7 +35,8 @@ pub type HGDIOBJ = *mut c_void;
 pub type HMONITOR = *mut c_void;
 pub type DPI_AWARENESS_CONTEXT = *mut c_void;
 
-pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT = -4isize as *mut c_void;
+pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT =
+    -4isize as *mut c_void;
 
 pub const ERROR_ALREADY_EXISTS: DWORD = 183;
 
@@ -199,6 +205,7 @@ pub struct MSG {
     pub lParam: LPARAM,
     pub time: DWORD,
     pub pt: POINT,
+    pub lPrivate: DWORD,
 }
 
 #[repr(C)]
@@ -283,7 +290,11 @@ struct LASTINPUTINFO {
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetModuleHandleW(lpModuleName: *const u16) -> HMODULE;
-    pub fn CreateMutexW(lpMutexAttributes: *mut c_void, bInitialOwner: BOOL, lpName: *const u16) -> HANDLE;
+    pub fn CreateMutexW(
+        lpMutexAttributes: *mut c_void,
+        bInitialOwner: BOOL,
+        lpName: *const u16,
+    ) -> HANDLE;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
     pub fn GetLastError() -> DWORD;
     pub fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
@@ -342,6 +353,8 @@ extern "system" {
     ) -> HWND;
     pub fn DestroyWindow(hWnd: HWND) -> BOOL;
     pub fn DefWindowProcW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    pub fn IsIconic(hwnd: HWND) -> BOOL;
+    pub fn IsWindowVisible(hwnd: HWND) -> BOOL;
     pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
     pub fn SetWindowPos(
         hWnd: HWND,
@@ -363,7 +376,13 @@ extern "system" {
         pblend: *const BLENDFUNCTION,
         dwFlags: DWORD,
     ) -> BOOL;
-    pub fn PeekMessageW(lpMsg: *mut MSG, hWnd: HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT, wRemoveMsg: UINT) -> BOOL;
+    pub fn PeekMessageW(
+        lpMsg: *mut MSG,
+        hWnd: HWND,
+        wMsgFilterMin: UINT,
+        wMsgFilterMax: UINT,
+        wRemoveMsg: UINT,
+    ) -> BOOL;
     pub fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
     pub fn DispatchMessageW(lpMsg: *const MSG) -> LRESULT;
     pub fn PostQuitMessage(nExitCode: i32);
@@ -384,7 +403,12 @@ extern "system" {
     pub fn ReleaseCapture() -> BOOL;
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;
     pub fn CreatePopupMenu() -> HMENU;
-    pub fn AppendMenuW(hMenu: HMENU, uFlags: UINT, uIDNewItem: usize, lpNewItem: *const u16) -> BOOL;
+    pub fn AppendMenuW(
+        hMenu: HMENU,
+        uFlags: UINT,
+        uIDNewItem: usize,
+        lpNewItem: *const u16,
+    ) -> BOOL;
     pub fn TrackPopupMenu(
         hMenu: HMENU,
         uFlags: UINT,
@@ -459,7 +483,13 @@ extern "system" {
 
 #[link(name = "user32")]
 extern "system" {
-    pub fn DrawTextW(hdc: HDC, lpchText: *const u16, cchText: i32, lprc: *mut RECT, format: UINT) -> i32;
+    pub fn DrawTextW(
+        hdc: HDC,
+        lpchText: *const u16,
+        cchText: i32,
+        lprc: *mut RECT,
+        format: UINT,
+    ) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -479,31 +509,37 @@ pub fn open_folder(path: &std::path::Path) {
     let op = wide_null("open");
     let target = wide_null(&path.display().to_string());
     unsafe {
-        ShellExecuteW(ptr::null_mut(), op.as_ptr(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOW);
+        ShellExecuteW(
+            ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOW,
+        );
     }
 }
 
-/// Opens a Windows executable, URI scheme (like `ms-clock:`), folder, or file safely.
-/// Uses `Command::spawn` for plain `.exe` / CLI apps (avoids blocking/COM issues with `ShellExecuteW`)
-/// and falls back to `ShellExecuteW` for URLs, folders, and `ms-` URI schemes.
-pub fn open_uri(uri: &str) {
-    let trimmed = uri.trim();
-    if trimmed.is_empty() {
-        return;
+/// Use Windows App Paths for installed browsers. Never interpolate user input into a shell.
+pub fn open_uri(target: &str) -> bool {
+    shell_open(target, None)
+}
+
+pub fn shell_open(target: &str, url: Option<&str>) -> bool {
+    if target.is_empty() || target.contains('\0') {
+        return false;
     }
-    let is_exe = trimmed.to_ascii_lowercase().ends_with(".exe")
-        || trimmed.eq_ignore_ascii_case("code");
-    if is_exe {
-        let exe = trimmed.to_string();
-        std::thread::spawn(move || {
-            let _ = std::process::Command::new(&exe).spawn();
-        });
-        return;
-    }
-    let op = wide_null("open");
-    let target = wide_null(trimmed);
+    let file = wide_null(target);
+    let args = url.map(|s| wide_null(&format!("\"{}\"", s)));
     unsafe {
-        ShellExecuteW(ptr::null_mut(), op.as_ptr(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOW);
+        ShellExecuteW(
+            ptr::null_mut(),
+            ptr::null(),
+            file.as_ptr(),
+            args.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+            ptr::null(),
+            SW_SHOW,
+        ) > 32
     }
 }
 
@@ -565,6 +601,7 @@ pub struct SYSTEM_POWER_STATUS {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
+    fn GlobalSize(hmem: HANDLE) -> usize;
     fn GlobalLock(hMem: HANDLE) -> *mut std::ffi::c_void;
     fn GlobalUnlock(hMem: HANDLE) -> BOOL;
 }
@@ -618,7 +655,10 @@ pub fn read_clipboard_text(max_chars: usize) -> Option<String> {
                 None
             } else {
                 let mut len = 0usize;
-                let cap = max_chars.saturating_mul(2).min(16_384);
+                let cap = max_chars
+                    .saturating_mul(2)
+                    .min(16_384)
+                    .min(GlobalSize(h) / 2);
                 while len < cap && *p.add(len) != 0 {
                     len += 1;
                 }
@@ -650,7 +690,9 @@ pub fn foreground_window_title() -> Option<String> {
         if n <= 0 {
             return None;
         }
-        let s = String::from_utf16_lossy(&buf[..n as usize]).trim().to_string();
+        let s = String::from_utf16_lossy(&buf[..n as usize])
+            .trim()
+            .to_string();
         if s.is_empty() || s.eq_ignore_ascii_case("laila") {
             None
         } else {
@@ -695,7 +737,9 @@ extern "system" {
 
 pub fn local_time() -> SYSTEMTIME {
     let mut st = SYSTEMTIME::default();
-    unsafe { GetLocalTime(&mut st); }
+    unsafe {
+        GetLocalTime(&mut st);
+    }
     st
 }
 
@@ -711,7 +755,14 @@ pub fn is_startup_enabled() -> bool {
         }
         let val = wide_null(RUN_VALUE);
         let mut size: DWORD = 0;
-        let status = RegQueryValueExW(hkey, val.as_ptr(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), &mut size);
+        let status = RegQueryValueExW(
+            hkey,
+            val.as_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut size,
+        );
         RegCloseKey(hkey);
         status == 0 && size > 0
     }
@@ -765,14 +816,16 @@ pub fn primary_work_area() -> RECT {
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as DWORD,
             rcMonitor: RECT::default(),
-            rcWork: RECT { left: 0, top: 0, right: 1920, bottom: 1022 },
+            rcWork: RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1022,
+            },
             dwFlags: 0,
         };
-        if GetMonitorInfoW(mon, &mut mi) != 0 {
-            mi.rcWork
-        } else {
-            mi.rcWork
-        }
+        GetMonitorInfoW(mon, &mut mi);
+        mi.rcWork
     }
 }
 
@@ -801,6 +854,30 @@ impl Drop for SingleInstanceGuard {
             unsafe {
                 CloseHandle(self.0);
             }
+        }
+    }
+}
+
+// Shell extensions and the project picker expect an STA on the UI thread.
+#[link(name = "ole32")]
+extern "system" {
+    fn CoInitializeEx(reserved: *mut std::ffi::c_void, flags: u32) -> i32;
+    fn CoUninitialize();
+}
+pub struct Apartment;
+impl Apartment {
+    pub fn init() -> Option<Self> {
+        if unsafe { CoInitializeEx(ptr::null_mut(), 2) } >= 0 {
+            Some(Self)
+        } else {
+            None
+        }
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe {
+            CoUninitialize();
         }
     }
 }

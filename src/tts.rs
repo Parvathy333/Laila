@@ -1,19 +1,16 @@
+#![allow(clippy::upper_case_acronyms)] // Match the Windows SDK type names.
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::win32::wide_null;
-
-// Audio output:
-// 1) Primary: Groq Orpheus neural WAV played via WinMM waveOut (parses RIFF chunks properly,
-//    handles LIST/metadata chunks and 24 kHz PCM reliably on Bluetooth headsets like CMF Buds 2a).
-// 2) Fallback: Lazy Windows SAPI 5 (only if no Groq key is saved yet).
+use crate::win32::{CloseHandle, HANDLE};
+use std::sync::Arc;
 
 type HWAVEOUT = *mut c_void;
 const WAVE_MAPPER: u32 = u32::MAX;
 const WAVE_FORMAT_PCM: u16 = 1;
-const CALLBACK_NULL: u32 = 0;
+const CALLBACK_EVENT: u32 = 0x0005_0000;
 
 #[repr(C)]
 struct WAVEFORMATEX {
@@ -55,7 +52,31 @@ extern "system" {
     fn waveOutClose(hwo: HWAVEOUT) -> u32;
 }
 
-const WHDR_DONE: u32 = 0x0000_0001;
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateEventW(attrs: *mut c_void, manual: i32, initial: i32, name: *const u16) -> HANDLE;
+    fn SetEvent(event: HANDLE) -> i32;
+    fn ResetEvent(event: HANDLE) -> i32;
+    fn WaitForMultipleObjects(count: u32, events: *const HANDLE, all: i32, ms: u32) -> u32;
+}
+
+struct Event(usize);
+impl Event {
+    fn new() -> Option<Self> {
+        let h = unsafe { CreateEventW(ptr::null_mut(), 1, 0, ptr::null()) };
+        (!h.is_null()).then_some(Self(h as usize))
+    }
+    fn raw(&self) -> HANDLE {
+        self.0 as HANDLE
+    }
+}
+impl Drop for Event {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.raw());
+        }
+    }
+}
 
 /// Parses a WAV byte stream by scanning RIFF chunks to find `fmt ` and `data`,
 /// returning `(format, data_offset, data_len)` so callers can play in-place without cloning.
@@ -69,7 +90,8 @@ fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, usize, usize)> {
 
     while pos + 8 <= wav.len() {
         let id = &wav[pos..pos + 4];
-        let sz = u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
+        let sz =
+            u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
         let payload_start = pos + 8;
         if payload_start > wav.len() {
             break;
@@ -84,7 +106,11 @@ fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, usize, usize)> {
             let nAvgBytesPerSec = u32::from_le_bytes([f[8], f[9], f[10], f[11]]);
             let nBlockAlign = u16::from_le_bytes([f[12], f[13]]);
             let wBitsPerSample = u16::from_le_bytes([f[14], f[15]]);
-            if wFormatTag == WAVE_FORMAT_PCM && nChannels > 0 && nSamplesPerSec > 0 && wBitsPerSample > 0 {
+            if wFormatTag == WAVE_FORMAT_PCM
+                && nChannels > 0
+                && nSamplesPerSec > 0
+                && wBitsPerSample > 0
+            {
                 fmt_out = Some(WAVEFORMATEX {
                     wFormatTag,
                     nChannels,
@@ -122,215 +148,111 @@ fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, usize, usize)> {
     }
 }
 
-// --- Minimal SAPI 5 fallback COM bindings ---
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct GUID {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
-}
-
-const CLSID_SP_VOICE: GUID = GUID {
-    data1: 0x96749377,
-    data2: 0x3391,
-    data3: 0x11D2,
-    data4: [0x9E, 0xE3, 0x00, 0xC0, 0x4F, 0x79, 0x73, 0x96],
-};
-const IID_ISP_VOICE: GUID = GUID {
-    data1: 0x6C44DF74,
-    data2: 0x72B9,
-    data3: 0x4992,
-    data4: [0xA1, 0xEC, 0xEF, 0x99, 0x6E, 0x04, 0x22, 0xD4],
-};
-const COINIT_APARTMENTTHREADED: u32 = 0x2;
-const CLSCTX_ALL: u32 = 0x1 | 0x2 | 0x4 | 0x10;
-const SPF_ASYNC: u32 = 1;
-const SPF_PURGEBEFORESPEAK: u32 = 2;
-const SPF_IS_XML: u32 = 8;
-
-#[link(name = "ole32")]
-extern "system" {
-    fn CoInitializeEx(pvReserved: *mut c_void, dwCoInit: u32) -> i32;
-    fn CoUninitialize();
-    fn CoCreateInstance(
-        rclsid: *const GUID,
-        pUnkOuter: *mut c_void,
-        dwClsContext: u32,
-        riid: *const GUID,
-        ppv: *mut *mut c_void,
-    ) -> i32;
-}
-
+// Each playback owns the WAV and header until WinMM releases them. A new turn
+// signals the previous stop event even if its worker has not yet started.
+#[derive(Default)]
 pub struct Voice {
-    voice: *mut c_void,
-    com_init: bool,
-    stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    stop: Option<Arc<Event>>,
 }
-
 impl Voice {
     pub fn new() -> Self {
-        Self {
-            voice: ptr::null_mut(),
-            com_init: false,
-            stop_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        }
+        Self::default()
     }
-
-    /// Plays neural WAV bytes on a tiny one-shot thread via WinMM waveOut.
-    /// Correctly handles LIST/metadata chunks and routes directly to the active output device.
-    pub fn play_wav_async(&mut self, wav: Vec<u8>) {
-        self.stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        let new_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.stop_flag = new_flag.clone();
-
-        std::thread::spawn(move || {
-            let Some((fmt, pcm_off, pcm_len)) = parse_wav_pcm(&wav) else {
-                return;
-            };
-            let mut wav = wav;
-            let mut hwo: HWAVEOUT = ptr::null_mut();
-            unsafe {
-                if waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != 0 || hwo.is_null() {
-                    return;
-                }
-                let mut hdr = WAVEHDR {
-                    lpData: wav.as_mut_ptr().add(pcm_off),
-                    dwBufferLength: pcm_len as u32,
-                    dwBytesRecorded: 0,
-                    dwUser: 0,
-                    dwFlags: 0,
-                    dwLoops: 0,
-                    lpNext: ptr::null_mut(),
-                    reserved: 0,
-                };
-                let hsz = std::mem::size_of::<WAVEHDR>() as u32;
-                if waveOutPrepareHeader(hwo, &mut hdr, hsz) == 0 {
-                    if waveOutWrite(hwo, &mut hdr, hsz) == 0 {
-                        while (hdr.dwFlags & WHDR_DONE) == 0 {
-                            if new_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                                waveOutReset(hwo);
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(15));
-                        }
-                    }
-                    waveOutUnprepareHeader(hwo, &mut hdr, hsz);
-                }
-                waveOutClose(hwo);
-            }
-        });
-    }
-
-    fn ensure_init(&mut self) -> bool {
-        if !self.voice.is_null() {
-            return true;
-        }
-        unsafe {
-            let hr = CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED);
-            if hr >= 0 {
-                self.com_init = true;
-            }
-            let mut obj: *mut c_void = ptr::null_mut();
-            let hr2 = CoCreateInstance(
-                &CLSID_SP_VOICE,
-                ptr::null_mut(),
-                CLSCTX_ALL,
-                &IID_ISP_VOICE,
-                &mut obj,
-            );
-            if hr2 >= 0 && !obj.is_null() {
-                self.voice = obj;
-                true
-            } else {
-                false
-            }
-        }
-    }
-
-    fn escape_xml(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        for ch in s.chars() {
-            match ch {
-                '&' => out.push_str("&amp;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
-                '"' => out.push_str("&quot;"),
-                _ => out.push(ch),
-            }
-        }
-        out
-    }
-
-    pub fn speak(&mut self, text: &str) {
-        if text.trim().is_empty() || !self.ensure_init() {
-            return;
-        }
-        let xml = format!(
-            "<voice required=\"Gender=Female\"><rate speed=\"1\"><pitch absmiddle=\"+2\">{}</pitch></rate></voice>",
-            Self::escape_xml(text),
-        );
-        let w = wide_null(&xml);
-        unsafe {
-            let vtbl = *(self.voice as *mut *mut *const c_void);
-            let speak_fn: extern "system" fn(*mut c_void, *const u16, u32, *mut u32) -> i32 =
-                std::mem::transmute(*vtbl.add(20));
-            let hr = speak_fn(
-                self.voice,
-                w.as_ptr(),
-                SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_XML,
-                ptr::null_mut(),
-            );
-            // If no female voice matched the XML filter, retry with default system voice so we never stay mute.
-            if hr < 0 {
-                let plain = wide_null(text);
-                let _ = speak_fn(
-                    self.voice,
-                    plain.as_ptr(),
-                    SPF_ASYNC | SPF_PURGEBEFORESPEAK,
-                    ptr::null_mut(),
-                );
-            }
-        }
-    }
-
     pub fn stop(&mut self) {
-        self.stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        if self.voice.is_null() {
-            return;
+        if let Some(event) = self.stop.take() {
+            unsafe {
+                SetEvent(event.raw());
+            }
         }
-        let empty = wide_null("");
-        unsafe {
-            let vtbl = *(self.voice as *mut *mut *const c_void);
-            let speak_fn: extern "system" fn(*mut c_void, *const u16, u32, *mut u32) -> i32 =
-                std::mem::transmute(*vtbl.add(20));
-            let _ = speak_fn(
-                self.voice,
-                empty.as_ptr(),
-                SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_XML,
-                ptr::null_mut(),
-            );
-        }
+    }
+    pub fn play_wav_async(&mut self, wav: Vec<u8>) {
+        self.stop();
+        let Some(event) = Event::new() else { return };
+        let stop = Arc::new(event);
+        self.stop = Some(stop.clone());
+        let _ = std::thread::Builder::new()
+            .name("playback".into())
+            .spawn(move || play(wav, stop));
+    }
+}
+impl Drop for Voice {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
-impl Drop for Voice {
-    fn drop(&mut self) {
-        self.stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        unsafe {
-            if !self.voice.is_null() {
-                let vtbl = *(self.voice as *mut *mut *const c_void);
-                let release_fn: extern "system" fn(*mut c_void) -> u32 =
-                    std::mem::transmute(*vtbl.add(2));
-                release_fn(self.voice);
-                self.voice = ptr::null_mut();
+fn play(mut wav: Vec<u8>, stop: Arc<Event>) -> bool {
+    let Some((fmt, offset, len)) = parse_wav_pcm(&wav) else {
+        return false;
+    };
+    let Some(done) = Event::new() else {
+        return false;
+    };
+    let mut finished = false;
+    let mut hwo = ptr::null_mut();
+    let events = [stop.raw(), done.raw()];
+    let size = std::mem::size_of::<WAVEHDR>() as u32;
+    let timeout =
+        (len as u64 * 1000 / fmt.nAvgBytesPerSec.max(1) as u64 + 5000).min(120_000) as u32;
+    unsafe {
+        if WaitForMultipleObjects(1, events.as_ptr(), 0, 0) == 0 {
+            return false;
+        }
+        if waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, done.0, 0, CALLBACK_EVENT) != 0 || hwo.is_null()
+        {
+            return false;
+        }
+        let mut hdr: Box<WAVEHDR> = Box::new(std::mem::zeroed());
+        hdr.lpData = wav.as_mut_ptr().add(offset);
+        hdr.dwBufferLength = len as u32;
+        let header = &raw mut *hdr;
+        if waveOutPrepareHeader(hwo, header, size) == 0 {
+            ResetEvent(done.raw()); // Clear the device-open signal before queueing.
+            if waveOutWrite(hwo, header, size) == 0 {
+                finished = WaitForMultipleObjects(2, events.as_ptr(), 0, timeout) == 1;
+                waveOutReset(hwo);
             }
-            if self.com_init {
-                CoUninitialize();
-                self.com_init = false;
+            if waveOutUnprepareHeader(hwo, header, size) != 0 {
+                // A disconnected driver may retain a queued header. Never free live buffers.
+                if waveOutClose(hwo) != 0 {
+                    std::mem::forget((hdr, wav, done));
+                }
+                return false;
             }
         }
+        waveOutClose(hwo) == 0 && finished
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn truncated_wav_is_rejected() {
+        for n in 0..50 {
+            assert!(parse_wav_pcm(&vec![0; n]).is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "Uses the configured Azure Speech account and local audio output"]
+    fn azure_playback_smoke() {
+        let key = crate::secrets::load_key("azure_speech").expect("Azure key missing");
+        let region = crate::config::Config::load().azure_region;
+        let wav = crate::ai::synthesize_azure_tts_wav(&region, &key, "Ready.")
+            .expect("Azure synthesis failed");
+        let (fmt, _, n) = parse_wav_pcm(&wav).expect("invalid speech");
+        assert_eq!(fmt.nSamplesPerSec, 24000);
+        assert!(n > 0);
+        let mut voice = Voice::new();
+        for _ in 0..5 {
+            voice.play_wav_async(wav.clone());
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            voice.stop();
+        }
+        assert!(
+            play(wav, Arc::new(Event::new().unwrap())),
+            "WinMM playback did not complete"
+        );
     }
 }

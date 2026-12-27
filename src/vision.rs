@@ -4,9 +4,8 @@ use std::ffi::c_void;
 use std::ptr;
 
 use crate::win32::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetWindowTextLengthW,
-    GetWindowTextW, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DWORD,
-    HDC, HWND, LONG,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DWORD, HDC, HWND, LONG,
 };
 
 // Zero-dependency, one-shot screen capture (Win32 GDI) + uncompressed PNG + Base64 encoder.
@@ -22,7 +21,6 @@ extern "system" {
     fn GetDC(hwnd: HWND) -> HDC;
     fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
     fn GetSystemMetrics(nIndex: i32) -> i32;
-    fn GetForegroundWindow() -> HWND;
 }
 
 #[link(name = "gdi32")]
@@ -41,25 +39,6 @@ extern "system" {
         hSrc: i32,
         rop: DWORD,
     ) -> i32;
-}
-
-/// Returns the title of the currently active foreground window (best-effort).
-pub fn active_window_title() -> String {
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.is_null() {
-            return String::new();
-        }
-        let len = GetWindowTextLengthW(hwnd);
-        if len <= 0 {
-            return String::new();
-        }
-        let mut buf = vec![0u16; (len + 1) as usize];
-        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
-        String::from_utf16_lossy(&buf[..copied.max(0) as usize])
-            .trim()
-            .to_string()
-    }
 }
 
 /// Detects natural typed/spoken requests asking Laila to look at the screen.
@@ -103,7 +82,9 @@ pub fn capture_screen_png_base64(max_w: u32, max_h: u32) -> Result<String, Strin
         let src_h = GetSystemMetrics(SM_CYSCREEN).max(1) as u32;
 
         // Preserve aspect ratio within max_w × max_h so text stays legible and upload stays tiny.
-        let scale = (max_w as f32 / src_w as f32).min(max_h as f32 / src_h as f32).min(1.0);
+        let scale = (max_w as f32 / src_w as f32)
+            .min(max_h as f32 / src_h as f32)
+            .min(1.0);
         let dst_w = ((src_w as f32 * scale).round() as u32).max(16);
         let dst_h = ((src_h as f32 * scale).round() as u32).max(16);
 
@@ -160,7 +141,7 @@ pub fn capture_screen_png_base64(max_w: u32, max_h: u32) -> Result<String, Strin
         let rgb = if ok != 0 {
             let bgra = std::slice::from_raw_parts(bits as *const u8, (dst_w * dst_h * 4) as usize);
             let mut out = Vec::with_capacity((dst_w * dst_h * 3) as usize);
-            for px in bgra.chunks_exact(4) {
+            for px in bgra.as_chunks::<4>().0 {
                 out.push(px[2]); // R
                 out.push(px[1]); // G
                 out.push(px[0]); // B
@@ -261,7 +242,7 @@ fn adler32(bytes: &[u8]) -> u32 {
 
 pub fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
@@ -331,7 +312,9 @@ mod tests {
 
     #[test]
     fn detects_screen_vision_queries() {
-        assert!(is_screen_query("Look at my screen and tell me what I'm doing"));
+        assert!(is_screen_query(
+            "Look at my screen and tell me what I'm doing"
+        ));
         assert!(is_screen_query("what's on my screen?"));
         assert!(!is_screen_query("set a timer for 5 minutes"));
     }

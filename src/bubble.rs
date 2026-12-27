@@ -44,10 +44,7 @@ impl TextRenderer {
         f: impl FnOnce(&GlyphMask) -> R,
     ) -> R {
         if let Some(ref c) = *self.cache.borrow() {
-            if c.font_px == font_px
-                && c.max_w == max_w
-                && c.semibold == semibold
-                && c.text == text
+            if c.font_px == font_px && c.max_w == max_w && c.semibold == semibold && c.text == text
             {
                 return f(&c.mask);
             }
@@ -66,7 +63,11 @@ impl TextRenderer {
 
     pub fn rasterize(&self, text: &str, font_px: i32, max_w: i32, semibold: bool) -> GlyphMask {
         if self.hdc.is_null() || text.is_empty() {
-            return GlyphMask { w: 1, h: 1, alpha: vec![0] };
+            return GlyphMask {
+                w: 1,
+                h: 1,
+                alpha: vec![0],
+            };
         }
         unsafe {
             let face = wide_null("Segoe UI");
@@ -90,7 +91,12 @@ impl TextRenderer {
             let old_font = SelectObject(self.hdc, font);
 
             let wide: Vec<u16> = text.encode_utf16().collect();
-            let mut rect = RECT { left: 0, top: 0, right: max_w.max(40), bottom: 0 };
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: max_w.max(40),
+                bottom: 0,
+            };
             DrawTextW(
                 self.hdc,
                 wide.as_ptr(),
@@ -99,8 +105,8 @@ impl TextRenderer {
                 DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_LEFT,
             );
 
-            let w = (rect.right - rect.left + 4).max(1) as u32;
-            let h = (rect.bottom - rect.top + 4).max(1) as u32;
+            let w = (rect.right - rect.left + 4).clamp(1, max_w.max(40) + 4) as u32;
+            let h = (rect.bottom - rect.top + 4).clamp(1, 4096) as u32;
 
             let bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -119,11 +125,22 @@ impl TextRenderer {
                 bmiColors: [0],
             };
             let mut bits: *mut c_void = ptr::null_mut();
-            let bmp = CreateDIBSection(self.hdc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+            let bmp = CreateDIBSection(
+                self.hdc,
+                &bmi,
+                DIB_RGB_COLORS,
+                &mut bits,
+                ptr::null_mut(),
+                0,
+            );
             if bmp.is_null() || bits.is_null() {
                 SelectObject(self.hdc, old_font);
                 DeleteObject(font);
-                return GlyphMask { w: 1, h: 1, alpha: vec![0] };
+                return GlyphMask {
+                    w: 1,
+                    h: 1,
+                    alpha: vec![0],
+                };
             }
 
             let old_bmp = SelectObject(self.hdc, bmp);
@@ -132,7 +149,12 @@ impl TextRenderer {
 
             SetBkMode(self.hdc, TRANSPARENT);
             SetTextColor(self.hdc, 0x00FF_FFFF); // pure white text on black background
-            let mut draw_rc = RECT { left: 2, top: 1, right: w as i32 - 2, bottom: h as i32 };
+            let mut draw_rc = RECT {
+                left: 2,
+                top: 1,
+                right: w as i32 - 2,
+                bottom: h as i32,
+            };
             DrawTextW(
                 self.hdc,
                 wide.as_ptr(),
@@ -201,14 +223,20 @@ pub fn draw_speech_bubble(
         let bw = mask.w as f32 + pad_x * 2.0;
         let bh = mask.h as f32 + pad_y * 2.0;
 
-        let bx = (anchor_x - bw * 0.5).clamp(4.0 * scale, (canvas.w as f32 - bw - 4.0 * scale).max(4.0 * scale));
+        let bx = (anchor_x - bw * 0.5).clamp(
+            4.0 * scale,
+            (canvas.w as f32 - bw - 4.0 * scale).max(4.0 * scale),
+        );
         // When above Laila, anchor strictly above `anchor_y - tail_h` so the bubble
         // never drops down over her face or into the taskbar.
         let by = if below {
-            (anchor_y + tail_h).clamp(4.0 * scale, (canvas.h as f32 - bh - 4.0 * scale).max(4.0 * scale))
+            (anchor_y + tail_h).clamp(
+                4.0 * scale,
+                (canvas.h as f32 - bh - 4.0 * scale).max(4.0 * scale),
+            )
         } else {
             let max_bottom = anchor_y - tail_h;
-            (max_bottom - bh).max(4.0 * scale).min((max_bottom - bh).max(4.0 * scale))
+            (max_bottom - bh).max(4.0 * scale)
         };
         let draw_bh = if below {
             bh
@@ -261,29 +289,41 @@ pub fn draw_speech_bubble(
         if below {
             let ty = by + 1.0 * scale;
             canvas.fill_triangle(
-                tx - 6.2 * scale, ty,
-                tx + 6.2 * scale, ty,
-                tx + 0.8 * scale, ty - tail_h,
+                tx - 6.2 * scale,
+                ty,
+                tx + 6.2 * scale,
+                ty,
+                tx + 0.8 * scale,
+                ty - tail_h,
                 border,
             );
             canvas.fill_triangle(
-                tx - 4.8 * scale, ty + 0.6 * scale,
-                tx + 4.8 * scale, ty + 0.6 * scale,
-                tx + 0.6 * scale, ty - tail_h + 1.8 * scale,
+                tx - 4.8 * scale,
+                ty + 0.6 * scale,
+                tx + 4.8 * scale,
+                ty + 0.6 * scale,
+                tx + 0.6 * scale,
+                ty - tail_h + 1.8 * scale,
                 fill,
             );
         } else {
             let ty = by + draw_bh - 1.0 * scale;
             canvas.fill_triangle(
-                tx - 6.2 * scale, ty,
-                tx + 6.2 * scale, ty,
-                tx + 1.2 * scale, ty + tail_h,
+                tx - 6.2 * scale,
+                ty,
+                tx + 6.2 * scale,
+                ty,
+                tx + 1.2 * scale,
+                ty + tail_h,
                 border,
             );
             canvas.fill_triangle(
-                tx - 4.8 * scale, ty - 0.6 * scale,
-                tx + 4.8 * scale, ty - 0.6 * scale,
-                tx + 1.0 * scale, ty + tail_h - 1.8 * scale,
+                tx - 4.8 * scale,
+                ty - 0.6 * scale,
+                tx + 4.8 * scale,
+                ty - 0.6 * scale,
+                tx + 1.0 * scale,
+                ty + tail_h - 1.8 * scale,
                 fill,
             );
         }
@@ -291,7 +331,9 @@ pub fn draw_speech_bubble(
         // Crisp dark slate ink text (clipped vertically to never bleed past the card bottom)
         let ink = Color::rgb(32, 42, 64);
         let max_text_rows = ((draw_bh - pad_y * 2.0).max(1.0).floor() as u32).min(mask.h);
-        let max_len = (max_text_rows as usize).saturating_mul(mask.w as usize).min(mask.alpha.len());
+        let max_len = (max_text_rows as usize)
+            .saturating_mul(mask.w as usize)
+            .min(mask.alpha.len());
         let alpha_slice = &mask.alpha[..max_len];
         canvas.blit_alpha_mask(
             (bx + pad_x).round() as i32,

@@ -80,7 +80,8 @@ impl Canvas {
         if r <= 0.05 {
             return;
         }
-        let (min_x, max_x, min_y, max_y) = self.clamp_bounds(cx - r - 1.5, cx + r + 1.5, cy - r - 1.5, cy + r + 1.5);
+        let (min_x, max_x, min_y, max_y) =
+            self.clamp_bounds(cx - r - 1.5, cx + r + 1.5, cy - r - 1.5, cy + r + 1.5);
         for y in min_y..=max_y {
             let dy = y as f32 + 0.5 - cy;
             let dy2 = dy * dy;
@@ -97,6 +98,7 @@ impl Canvas {
 
     /// Soft 3D shaded ellipse (top-left key light + smooth falloff + subtle bottom-right bounce rim)
     /// for a warm vinyl-toy / Pixar figurine feel using zero external crates.
+    #[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
     pub fn fill_ellipse_3d(
         &mut self,
         cx: f32,
@@ -116,7 +118,9 @@ impl Canvas {
         let inv_rx = 1.0 / rx;
         let inv_ry = 1.0 / ry;
         let lerp_u8 = |a: u8, b: u8, t: f32| -> u8 {
-            (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+            (a as f32 + (b as f32 - a as f32) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8
         };
         for y in min_y..=max_y {
             let ny = (y as f32 + 0.5 - cy) * inv_ry;
@@ -159,7 +163,8 @@ impl Canvas {
         if rx <= 0.1 || ry <= 0.1 {
             return;
         }
-        let (min_x, max_x, min_y, max_y) = self.clamp_bounds(cx - rx - 1.5, cx + rx + 1.5, cy - ry - 1.5, cy + ry + 1.5);
+        let (min_x, max_x, min_y, max_y) =
+            self.clamp_bounds(cx - rx - 1.5, cx + rx + 1.5, cy - ry - 1.5, cy + ry + 1.5);
         let avg_r = rx.min(ry);
         let inv_rx = 1.0 / rx;
         let inv_ry = 1.0 / ry;
@@ -184,7 +189,8 @@ impl Canvas {
         let hy = h * 0.5 - rr;
         let cx = x + w * 0.5;
         let cy = y + h * 0.5;
-        let (min_x, max_x, min_y, max_y) = self.clamp_bounds(x - 1.5, x + w + 1.5, y - 1.5, y + h + 1.5);
+        let (min_x, max_x, min_y, max_y) =
+            self.clamp_bounds(x - 1.5, x + w + 1.5, y - 1.5, y + h + 1.5);
         for py in min_y..=max_y {
             let dy = (py as f32 + 0.5 - cy).abs() - hy;
             let dy_out = dy.max(0.0);
@@ -201,7 +207,17 @@ impl Canvas {
         }
     }
 
-    pub fn stroke_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, thickness: f32, c: Color) {
+    #[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
+    pub fn stroke_rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        thickness: f32,
+        c: Color,
+    ) {
         let rr = r.min(w * 0.5).min(h * 0.5).max(0.0);
         let hx = w * 0.5 - rr;
         let hy = h * 0.5 - rr;
@@ -209,7 +225,8 @@ impl Canvas {
         let cy = y + h * 0.5;
         let ht = thickness * 0.5;
         let pad = thickness + 1.5;
-        let (min_x, max_x, min_y, max_y) = self.clamp_bounds(x - pad, x + w + pad, y - pad, y + h + pad);
+        let (min_x, max_x, min_y, max_y) =
+            self.clamp_bounds(x - pad, x + w + pad, y - pad, y + h + pad);
         for py in min_y..=max_y {
             let dy = (py as f32 + 0.5 - cy).abs() - hy;
             let dy_out = dy.max(0.0);
@@ -226,7 +243,17 @@ impl Canvas {
         }
     }
 
-    pub fn fill_triangle(&mut self, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, col: Color) {
+    #[allow(clippy::too_many_arguments)] // Drawing primitive with explicit coordinates.
+    pub fn fill_triangle(
+        &mut self,
+        ax: f32,
+        ay: f32,
+        bx: f32,
+        by: f32,
+        cx: f32,
+        cy: f32,
+        col: Color,
+    ) {
         let (min_x, max_x, min_y, max_y) = self.clamp_bounds(
             ax.min(bx).min(cx) - 1.0,
             ax.max(bx).max(cx) + 1.0,
@@ -286,7 +313,15 @@ impl Canvas {
         }
     }
 
-    pub fn blit_alpha_mask(&mut self, dst_x: i32, dst_y: i32, mw: u32, mh: u32, alpha: &[u8], c: Color) {
+    pub fn blit_alpha_mask(
+        &mut self,
+        dst_x: i32,
+        dst_y: i32,
+        mw: u32,
+        mh: u32,
+        alpha: &[u8],
+        c: Color,
+    ) {
         for my in 0..mh {
             let py = dst_y + my as i32;
             for mx in 0..mw {

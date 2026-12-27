@@ -94,16 +94,16 @@
       <!-- Pill metrics -->
       <g transform="translate(0, 266)" font-family="Segoe UI, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">
         <rect x="0" y="0" width="98" height="32" rx="16" fill="#182747" stroke="#60B8FF" stroke-opacity="0.35"/>
-        <text x="49" y="20.5" text-anchor="middle" fill="#E6F3FF">544.5 KB</text>
+        <text x="49" y="20.5" text-anchor="middle" fill="#E6F3FF">798 KiB</text>
 
         <rect x="110" y="0" width="112" height="32" rx="16" fill="#182747" stroke="#60B8FF" stroke-opacity="0.35"/>
-        <text x="166" y="20.5" text-anchor="middle" fill="#E6F3FF">~22 MB RAM</text>
+        <text x="166" y="20.5" text-anchor="middle" fill="#E6F3FF">Native Win32</text>
 
         <rect x="234" y="0" width="96" height="32" rx="16" fill="#182747" stroke="#60B8FF" stroke-opacity="0.35"/>
         <text x="282" y="20.5" text-anchor="middle" fill="#E6F3FF">0 Crates</text>
 
         <rect x="342" y="0" width="102" height="32" rx="16" fill="#182747" stroke="#60B8FF" stroke-opacity="0.35"/>
-        <text x="393" y="20.5" text-anchor="middle" fill="#E6F3FF">0.00% Idle</text>
+        <text x="393" y="20.5" text-anchor="middle" fill="#E6F3FF">Azure Voice</text>
       </g>
     </g>
 
