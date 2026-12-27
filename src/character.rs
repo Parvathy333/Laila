@@ -1073,46 +1073,53 @@ fn draw_turn_around(
     canvas.fill_circle(spx, spy, 1.4 * s + pulse, pal.eye_inner);
 }
 
-/// Cute festive red Santa cap perched between Laila's wide-spaced ear-nubs.
-/// Moves & rotates smoothly with her head pose!
+/// Sleek, miniature festive Santa cap perched jauntily on Laila's crown.
+/// Built from smooth curved tapered cloth segments + continuous soft fur cuff (zero lumpy circles!).
 fn draw_santa_cap(canvas: &mut Canvas, head_cx: f32, head_cy: f32, head_rot: f32, s: f32, dir: f32) {
     let rh = |ox: f32, oy: f32| -> (f32, f32) {
         rot_pt(head_cx + ox, head_cy + oy, head_cx, head_cy, head_rot)
     };
-    let red_main = Color::rgb(220, 44, 58);
-    let red_dark = Color::rgb(174, 28, 42);
-    let red_hi = Color::rgb(246, 92, 104);
-    let fluff = Color::rgb(252, 253, 255);
-    let fluff_lo = Color::rgb(214, 226, 244);
+    let red_deep = Color::rgb(176, 26, 40);
+    let red_main = Color::rgb(218, 40, 56);
+    let red_hi = Color::rgb(248, 104, 114);
+    let cuff_sh = Color::rgb(202, 216, 238);
+    let cuff_hi = Color::rgb(252, 253, 255);
 
-    // Base brim slightly tilted jauntily
-    let (bl_x, bl_y) = rh(-11.8 * s, -12.2 * s);
-    let (br_x, br_y) = rh(11.8 * s, -11.4 * s);
-    let (peak_x, peak_y) = rh(-dir * 1.5 * s, -28.0 * s);
-    let (droop_x, droop_y) = rh(-dir * 13.5 * s, -23.0 * s);
+    // Subtle jaunty tilt off-center so both ear-nubs stay fully visible!
+    let tilt = if dir >= 0.0 { 1.0_f32 } else { -1.0_f32 };
 
-    // Soft velvet cone + drooping tail tip
-    canvas.fill_triangle(bl_x, bl_y, br_x, br_y, peak_x, peak_y, red_main);
-    canvas.fill_triangle(peak_x, peak_y, droop_x, droop_y, if dir > 0.0 { bl_x } else { br_x }, bl_y - 1.5 * s, red_dark);
-    canvas.draw_capsule(peak_x, peak_y, droop_x, droop_y, 3.6 * s, red_main);
-    // Warm top highlight stripe
-    let (hx0, hy0) = rh(0.0, -15.5 * s);
-    let (hx1, hy1) = rh(-dir * 1.2 * s, -24.5 * s);
-    canvas.draw_capsule(hx0, hy0, hx1, hy1, 1.8 * s, red_hi);
-
-    // Fluffy white scalloped trim band
-    for i in 0..7 {
-        let f = i as f32 / 6.0;
-        let ox = -12.0 * s + f * 24.0 * s;
-        let oy = -12.0 * s + (f - 0.5).abs() * 1.2 * s;
-        let (fx, fy) = rh(ox, oy);
-        canvas.fill_circle(fx, fy + 0.5 * s, 3.5 * s, fluff_lo);
-        canvas.fill_circle(fx, fy, 3.0 * s, fluff);
+    // Soft curved velvet cloth built from tapering smooth capsules (base -> bend -> droop tip)
+    let pts = [
+        (0.0 * s, -12.8 * s, 7.6 * s),
+        (tilt * 1.4 * s, -15.6 * s, 6.2 * s),
+        (tilt * 3.8 * s, -18.0 * s, 4.7 * s),
+        (tilt * 6.8 * s, -18.6 * s, 3.3 * s),
+        (tilt * 9.5 * s, -16.8 * s, 2.0 * s),
+    ];
+    for i in 0..pts.len() - 1 {
+        let (x0, y0, r0) = pts[i];
+        let (x1, y1, r1) = pts[i + 1];
+        let (a0x, a0y) = rh(x0, y0);
+        let (a1x, a1y) = rh(x1, y1);
+        let r_mid = (r0 + r1) * 0.5;
+        canvas.draw_capsule(a0x, a0y + 0.5 * s, a1x, a1y + 0.5 * s, r_mid + 0.5 * s, red_deep);
+        canvas.draw_capsule(a0x, a0y, a1x, a1y, r_mid, red_main);
     }
+    // Delicate velvet top highlight along the curve
+    let (h0x, h0y) = rh(tilt * 0.4 * s, -16.6 * s);
+    let (h1x, h1y) = rh(tilt * 5.2 * s, -19.2 * s);
+    canvas.draw_capsule(h0x, h0y, h1x, h1y, 1.15 * s, red_hi);
 
-    // Bouncy white pom-pom at the drooping tip
-    canvas.fill_circle(droop_x, droop_y + 0.6 * s, 4.3 * s, fluff_lo);
-    canvas.fill_circle(droop_x, droop_y, 3.8 * s, fluff);
+    // Smooth continuous white fur cuff resting cleanly on the crown
+    let (clx, cly) = rh(-8.4 * s, -12.2 * s);
+    let (crx, cry) = rh(8.4 * s, -12.2 * s);
+    canvas.draw_capsule(clx, cly + 0.65 * s, crx, cry + 0.65 * s, 2.65 * s, cuff_sh);
+    canvas.draw_capsule(clx, cly, crx, cry, 2.25 * s, cuff_hi);
+
+    // Dainty round pom-pom dangling softly at the curved tip
+    let (px, py) = rh(tilt * 10.6 * s, -15.6 * s);
+    canvas.fill_circle(px, py + 0.5 * s, 2.85 * s, cuff_sh);
+    canvas.fill_circle(px, py, 2.35 * s, cuff_hi);
 }
 
 /// Gentle drifting festive snowflakes around Laila (zero extra memory allocation!).

@@ -187,23 +187,15 @@
       <ellipse cx="0" cy="-24" rx="64" ry="48" fill="url(#pearl)" stroke="#CEDCF4" stroke-width="1.8"/>
       <ellipse cx="-10" cy="-52" rx="26" ry="9" fill="#FFFFFF" opacity="0.9"/>
 
-      <!-- Cute cozy festive Santa cap perched between ear-nubs -->
-      <g transform="translate(0, -60)">
-        <path d="M-34 2 C-24 -28, -4 -44, 6 -42 C18 -40, 28 -22, 34 2 Z" fill="url(#santaRed)"/>
-        <path d="M6 -42 C-14 -40, -28 -30, -40 -22" fill="none" stroke="#DC2C3A" stroke-width="18" stroke-linecap="round"/>
-        <path d="M-2 -14 C2 -26, 8 -34, 10 -36" fill="none" stroke="#FF8A95" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
-        <!-- Fluffy white trim -->
-        <g fill="#FFFFFF" stroke="#D6E2F4" stroke-width="1">
-          <circle cx="-32" cy="2" r="9.5"/>
-          <circle cx="-21" cy="0" r="9.5"/>
-          <circle cx="-10" cy="-1" r="9.5"/>
-          <circle cx="0" cy="-1" r="9.5"/>
-          <circle cx="10" cy="-1" r="9.5"/>
-          <circle cx="21" cy="0" r="9.5"/>
-          <circle cx="32" cy="2" r="9.5"/>
-        </g>
-        <!-- Bouncy pom-pom -->
-        <circle cx="-42" cy="-21" r="11" fill="#FFFFFF" stroke="#D6E2F4" stroke-width="1.2"/>
+      <!-- Sleek miniature festive Santa cap perched neatly between ear-nubs -->
+      <g transform="translate(0, -64)">
+        <!-- Soft curved velvet cone drooping gracefully to the right -->
+        <path d="M-21 1 C-16 -20, -2 -28, 12 -24 C21 -21, 27 -13, 30 -8 C22 -12, 16 -12, 11 -8 C15 -4, 18 -1, 20 1 Z" fill="url(#santaRed)" stroke="#A81A28" stroke-width="0.9" stroke-linejoin="round"/>
+        <path d="M-9 -11 C-3 -19, 6 -22, 13 -20" fill="none" stroke="#FF929C" stroke-width="3.2" stroke-linecap="round" opacity="0.62"/>
+        <!-- Smooth continuous white fur cuff -->
+        <rect x="-24" y="-3.5" width="48" height="10" rx="5" fill="#FFFFFF" stroke="#CAD8EE" stroke-width="1.2"/>
+        <!-- Dainty round pom-pom -->
+        <circle cx="32" cy="-6" r="7" fill="#FFFFFF" stroke="#CAD8EE" stroke-width="1.2"/>
       </g>
 
       <!-- Crystalline sky-cyan eyes -->
