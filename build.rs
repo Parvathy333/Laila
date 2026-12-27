@@ -90,26 +90,6 @@ impl Img {
         }
     }
 
-    fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgba) {
-        let s = self.size as i32;
-        let rr = r.min(w * 0.5).min(h * 0.5);
-        let hx = w * 0.5 - rr;
-        let hy = h * 0.5 - rr;
-        let cx = x + w * 0.5;
-        let cy = y + h * 0.5;
-        for py in 0..s {
-            for px in 0..s {
-                let dx = (px as f32 + 0.5 - cx).abs() - hx;
-                let dy = (py as f32 + 0.5 - cy).abs() - hy;
-                let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - rr;
-                let cov = (0.5 - d).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    self.blend(px, py, c, cov);
-                }
-            }
-        }
-    }
-
     fn capsule(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: Rgba) {
         let s = self.size as i32;
         let vx = x1 - x0;
@@ -165,62 +145,84 @@ impl Img {
 fn render_laila_icon(size: u32) -> Img {
     let mut img = Img::new(size);
     let u = size as f32 / 64.0;
-    let pearl = Rgba::new(250, 253, 255, 255);
-    let frost = Rgba::new(200, 226, 255, 255);
-    let shade = Rgba::new(144, 179, 224, 255);
-    let ink = Rgba::new(10, 32, 69, 255);
-    img.rounded_rect(u, u, 62. * u, 62. * u, 16. * u, ink);
-    img.rounded_rect(
-        2. * u,
-        2. * u,
-        60. * u,
-        59. * u,
-        15. * u,
-        Rgba::new(38, 80, 145, 255),
-    );
-    img.oval((32., 30.), (29., 26.), 0., Rgba::new(69, 144, 202, 255));
+    let pearl = Rgba::new(252, 254, 255, 255);
+    let cream = Rgba::new(236, 244, 255, 255);
+    let frost = Rgba::new(204, 224, 248, 255);
+    let wing_pink = Rgba::new(232, 220, 248, 242);
+    let outline = Rgba::new(88, 114, 152, 255);
+    let cheek = Rgba::new(255, 166, 190, 175);
+    let eye_dark = Rgba::new(16, 46, 86, 255);
+    let iris_mid = Rgba::new(48, 162, 244, 255);
+    let iris_glow = Rgba::new(134, 226, 255, 255);
+    let pupil = Rgba::new(10, 20, 42, 255);
+    let mouth = Rgba::new(72, 92, 126, 255);
+
+    // Subtle ground contact shadow (transparent background — no square badge box!)
+    img.oval((32., 58.), (19., 4.2), 0., Rgba::new(15, 28, 52, 68));
+
+    // Cute lifted iridescent wings behind body
     for side in [-1., 1.] {
         let x = |offset: f32| 32. + side * offset;
-        // Paired swept crests and smaller lateral fins.
-        img.oval((x(17.), 17.), (5.7, 13.7), side * 0.72, frost);
-        img.oval((x(17.), 17.), (3.4, 10.7), side * 0.72, shade);
-        img.oval((x(22.), 28.), (9.6, 4.4), -side * 0.57, pearl);
-        img.oval((x(23.), 38.), (7.5, 3.8), side * 0.18, frost);
+        img.oval((x(21.), 42.), (10.5, 6.2), -side * 0.42, outline);
+        img.oval((x(20.6), 42.2), (9.2, 5.0), -side * 0.42, wing_pink);
+        img.oval((x(18.5), 44.5), (7.6, 3.8), -side * 0.18, pearl);
     }
-    img.oval((32., 35.), (24., 19.8), 0., shade);
-    img.oval((32., 33.), (23.8, 18.7), 0., frost);
-    img.oval((32., 31.), (22.4, 16.8), 0., pearl);
-    img.oval((32., 44.), (13.8, 8.1), 0., pearl);
+
+    // Swept-back ear crests & tiny upper nubs matching Laila's desktop avatar
     for side in [-1., 1.] {
         let x = |offset: f32| 32. + side * offset;
-        img.oval((x(12.), 34.), (8.9, 6.9), -side * 0.46, ink);
-        img.oval(
-            (x(12.), 34.6),
-            (7.1, 6.1),
-            -side * 0.46,
-            Rgba::new(39, 171, 244, 255),
-        );
-        img.oval(
-            (x(12.), 36.8),
-            (5.8, 3.7),
-            -side * 0.46,
-            Rgba::new(119, 239, 255, 255),
-        );
-        img.oval((x(10.8), 34.), (4.2, 5.8), -side * 0.24, ink);
-        img.circle((x(10.8) - 1.3) * u, 31.5 * u, 1.84 * u, pearl);
-        if size >= 32 {
-            img.oval((x(3.1), 42.), (1.25, 0.8), -side * 0.45, shade);
-            img.oval((x(4.2), 21.), (1.5, 2.6), side * 0.54, frost);
-            img.capsule(
-                32. * u,
-                47.7 * u,
-                x(6.) * u,
-                46.2 * u,
-                0.72 * u,
-                Rgba::new(73, 107, 155, 255),
-            );
+        img.oval((x(18.), 12.5), (4.6, 10.5), side * 0.78, outline);
+        img.oval((x(17.7), 12.9), (3.4, 9.2), side * 0.78, pearl);
+        img.oval((x(11.5), 7.8), (2.7, 5.8), side * 0.36, outline);
+        img.oval((x(11.3), 8.2), (1.8, 4.7), side * 0.36, frost);
+    }
+
+    // Chubby body with tiny outline so Laila pops on both light and dark taskbars
+    img.oval((32., 46.5), (17.5, 13.0), 0., outline);
+    img.oval((32., 46.3), (16.0, 11.7), 0., cream);
+    img.oval((32., 47.0), (11.5, 8.8), 0., pearl);
+
+    // Cute little paws tucked in front
+    for side in [-1., 1.] {
+        let x = |offset: f32| 32. + side * offset;
+        img.oval((x(9.5), 55.2), (6.0, 4.2), 0., outline);
+        img.oval((x(9.5), 55.0), (4.8, 3.1), 0., pearl);
+    }
+
+    // Round cute pearlescent head
+    img.oval((32., 26.8), (21.8, 17.8), 0., outline);
+    img.oval((32., 26.6), (20.2, 16.3), 0., pearl);
+    img.oval((32., 22.8), (15.5, 9.5), 0., Rgba::new(255, 255, 255, 210));
+
+    // Big glossy round icy sky-blue eyes
+    for side in [-1., 1.] {
+        let x = |offset: f32| 32. + side * offset;
+        img.circle(x(9.6) * u, 26.8 * u, 7.6 * u, eye_dark);
+        img.circle(x(9.6) * u, 27.1 * u, 6.4 * u, iris_mid);
+        img.oval((x(9.6), 29.6), (5.0, 3.3), 0., iris_glow);
+        img.circle(x(9.6) * u, 27.0 * u, 3.8 * u, pupil);
+        img.circle((x(9.6) - 2.3) * u, 24.4 * u, 2.3 * u, pearl);
+        if size >= 24 {
+            img.circle((x(9.6) + 2.2) * u, 29.2 * u, 1.0 * u, pearl);
         }
     }
+
+    // Soft rosy cheeks
+    for side in [-1., 1.] {
+        let x = |offset: f32| 32. + side * offset;
+        img.oval((x(15.2), 34.4), (4.2, 2.3), 0., cheek);
+    }
+
+    // Cute smile & tiny nostrils
+    if size >= 24 {
+        for side in [-1., 1.] {
+            let x = |offset: f32| 32. + side * offset;
+            img.circle(x(2.0) * u, 32.4 * u, 0.85 * u, mouth);
+        }
+        img.capsule(28.0 * u, 36.2 * u, 32.0 * u, 38.6 * u, 0.9 * u, mouth);
+        img.capsule(32.0 * u, 38.6 * u, 36.0 * u, 36.2 * u, 0.9 * u, mouth);
+    }
+
     img
 }
 
