@@ -10,7 +10,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Platform: Windows 11 x64" />
   <img src="https://img.shields.io/badge/Language-Rust%20(MSVC)-000000?style=flat-square&logo=rust&logoColor=white" alt="Language: Rust MSVC" />
-  <img src="https://img.shields.io/badge/Binary-798%20KiB-38BDF8?style=flat-square" alt="Binary: 798 KiB" />
+  <img src="https://img.shields.io/badge/Binary-830%20KiB-38BDF8?style=flat-square" alt="Binary: 830 KiB" />
   <img src="https://img.shields.io/badge/Crates-0%20External-10B981?style=flat-square" alt="0 External Crates" />
 </p>
 
@@ -24,7 +24,7 @@ Laila is a native Windows overlay written in Rust with Win32 bindings. The relea
 
 | Metric | Measured Value |
 | :--- | :--- |
-| Release executable (`target/release/laila.exe`) | **798 KiB** |
+| Release executable (`target/release/laila.exe`) | **830 KiB** |
 | External Cargo crates | **0** |
 | Unit tests | **28 offline tests and 2 opt-in integration checks** |
 
@@ -32,14 +32,15 @@ Laila is a native Windows overlay written in Rust with Win32 bindings. The relea
 
 ## 🐉 Meet Laila
 
-Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspired) with icy sky-blue cursor-tracking eyes, swept-back ear crests, lifted iridescent wings, and a heart-shaped tail fin — floating cleanly above your taskbar with per-pixel alpha transparency and zero focus stealing.
+Laila is a procedurally rendered **pure sparkling snow-white Light Fury dragon** (`#F8FAFF` with cool icy-blue pearl shading, zero cream/grey) featuring crystalline sky-cyan cursor-tracking eyes (with dynamic round ↔ vertical slit pupils), wide-spaced curved ear-nubs, swept articulated dragon wings, a seamless split tail fin, **2-segment articulated front legs** (upper arm → elbow → forearm → paw), and silver-slate claws — floating cleanly above your taskbar with per-pixel alpha transparency and zero focus stealing.
 
-- **Alive & expressive** — patrols between bottom corners, peeks up with just her eyes over the taskbar when you're idle, stretches, exercises, sings, **dances**, **flies**, and naps.
-- **Playful touch reactions** — hover or click to give her a **headpat** (pink heart + blush) or **tickle** her (wiggle + sparkles) with **zero AI API calls**.
+- **Alive & expressive** — patrols between bottom corners, peeks up with just her eyes over the taskbar when you're idle, **dog-sits**, stretches, exercises, sings, **dances**, **flies** (with soft breeze streaks), **turns around** (full back view with spine ridge & wagging tail), **yawns**, does **wiggle rolls**, **zoomies**, **angry**, **crying**, and naps.
+- **Playful touch reactions** — hover or click to give her a **headpat** (pink heart + blush), **tickle** her (wiggle + sparkles), or over-tickle her (3+ clicks in 5 s or hovering `≥ 1.6 s`) to trigger a sassy **bite** (`CHOMP!`) with **zero AI API calls**.
+- **On-demand voice & text animations** — just say or type *turn around*, *yawn*, *fly*, *dance*, *angry*, *cry*, *roll*, *bite/rawr*, *zoomies*, *stretch*, *sing*, *jump/hop*, *peek*, *wave*, *headpat*, or *tickle*.
 - **Drag & drop** — pick Laila up and drop her anywhere; she snaps smoothly back to the nearest bottom corner.
-- **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, **dynamic upward expansion** for long replies (never overlaps Laila or clips the taskbar), sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
+- **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, **dynamic upward expansion** for long replies, raised bubble clearance while **flying** (never overlaps Laila or clips the taskbar), sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
 - **Thoughtful quiet mode** — spontaneous check-ins and peeks are **silent pop-up bubbles only** (voice plays strictly when you talk or type to her), with genuine active peek lines versus true 2.5+ min idle detection (`GetLastInputInfo`).
-- **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp transparent floating **mini-Laila white dragon** `.ico` (`16/32/48/64`, glossy sky-blue eyes, rosy cheeks, tiny wings & paws) right into `laila.exe` and the system tray.
+- **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp transparent floating **mini-Laila pure snow-white dragon** `.ico` (`16/32/48/64`, sky-cyan eyes, lilac-pink nose, arched icy wings & silver-slate claws) right into `laila.exe` and the system tray.
 
 <!-- Want to showcase a live screenshot? Drop it at assets/laila-screenshot.png and uncomment below:
 <p align="center">
@@ -55,7 +56,7 @@ Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspir
 - **One-click talking** — click the frosted mic dot beside Laila or press `Ctrl + Alt + Space`. No need to click again to stop: **adaptive RMS silence detection** stops automatically when you finish speaking (`2.2 s` natural pause window, `280 ms` Bluetooth warm-up, up to `40 s` utterance).
 - **Bluetooth & headset smart select** — prefers Bluetooth/headset microphones automatically (with a `Microphone` picker submenu).
 - **Multilingual understanding** — dedicated **Groq `whisper-large-v3`** for fast English capture, and **Google Gemini free-tier STT** (`gemini-flash-lite-latest`, tuned for Indian English, Malayalam & Manglish) with automatic fallback to Groq `whisper-large-v3` for Malayalam / Auto mode.
-- **Neural voice** — Azure Ava is preferred when configured. Gemini Aoede and Groq Orpheus provide fallback. Malayalam skips the English-only Orpheus route. Replies appear immediately while speech is prepared. A new turn interrupts playback. If speech is unavailable, the bubble stays readable.
+- **Synced neural voice & speech bubble** — Azure Ava is preferred when configured. Gemini Aoede and Groq Orpheus provide fallback. Malayalam skips the English-only Orpheus route. When voice is enabled, the speech bubble appears **at the exact moment audio starts** and stays visible for the **full spoken duration + 1.8 s** (never vanishing mid-sentence). A new turn interrupts playback. If speech is unavailable, the bubble displays immediately and stays readable.
 
 ### Commands and privacy
 
@@ -161,7 +162,7 @@ src/
 ├── main.rs            # PerMonitorV2 DPI awareness & single-instance mutex
 ├── win32.rs           # Minimal Win32 FFI bindings
 ├── canvas.rs          # Premultiplied-BGRA software buffer & anti-aliased SDF primitives
-├── character.rs       # Pearlescent white dragon renderer, states & floating mic button
+├── character.rs       # Articulated snow-white Light Fury rig, back-view turn & mic button
 ├── bubble.rs          # Frosted Windows 11 speech card & cached GDI glyph rasterizer
 ├── input.rs           # Floating chat input & password-masked API key box
 ├── persona.rs         # Casual greetings, peek lines & offline play commands
@@ -170,7 +171,7 @@ src/
 ├── http.rs            # Native WinHTTP HTTPS client (JSON, GET & multipart WAV)
 ├── json.rs            # Minimal JSON escape/parse helpers
 ├── audio.rs           # Native WinMM mic recorder (BT auto-select, warm-up, adaptive VAD)
-├── tts.rs             # Interruptible event-driven WinMM WAV player
+├── tts.rs             # Interruptible event-driven WinMM WAV player with duration tracking
 ├── jarvis.rs          # Browser navigation, focus sessions, launch and briefing commands
 ├── ai.rs              # Azure TTS, Gemini TTS/STT, Groq chat/backup failover, action tags
 ├── vision.rs          # Consent-gated one-shot screen capture & zero-dep PNG/base64

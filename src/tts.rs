@@ -3,9 +3,10 @@
 
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::win32::{CloseHandle, HANDLE};
-use std::sync::Arc;
 
 type HWAVEOUT = *mut c_void;
 const WAVE_MAPPER: u32 = u32::MAX;
@@ -153,10 +154,16 @@ fn parse_wav_pcm(wav: &[u8]) -> Option<(WAVEFORMATEX, usize, usize)> {
 #[derive(Default)]
 pub struct Voice {
     stop: Option<Arc<Event>>,
+    playing: Option<Arc<AtomicBool>>,
 }
 impl Voice {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub fn is_playing(&self) -> bool {
+        self.playing
+            .as_ref()
+            .is_some_and(|p| p.load(Ordering::Acquire))
     }
     pub fn stop(&mut self) {
         if let Some(event) = self.stop.take() {
@@ -164,15 +171,33 @@ impl Voice {
                 SetEvent(event.raw());
             }
         }
+        if let Some(p) = self.playing.take() {
+            p.store(false, Ordering::Release);
+        }
     }
-    pub fn play_wav_async(&mut self, wav: Vec<u8>) {
+    /// Starts async playback and returns the parsed WAV duration in seconds (if valid).
+    pub fn play_wav_async(&mut self, wav: Vec<u8>) -> Option<f32> {
         self.stop();
-        let Some(event) = Event::new() else { return };
+        let dur = parse_wav_pcm(&wav)
+            .map(|(fmt, _, len)| len as f32 / fmt.nAvgBytesPerSec.max(1) as f32);
+        let Some(event) = Event::new() else {
+            return None;
+        };
         let stop = Arc::new(event);
+        let playing = Arc::new(AtomicBool::new(true));
         self.stop = Some(stop.clone());
-        let _ = std::thread::Builder::new()
+        self.playing = Some(playing.clone());
+        let spawned = std::thread::Builder::new()
             .name("playback".into())
-            .spawn(move || play(wav, stop));
+            .spawn(move || {
+                play(wav, stop);
+                playing.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            self.playing = None;
+            return None;
+        }
+        dur
     }
 }
 impl Drop for Voice {

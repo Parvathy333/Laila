@@ -268,6 +268,7 @@ pub struct LailaApp {
     state_until: Option<Instant>,
     bubble_text: Option<String>,
     bubble_until: Option<Instant>,
+    pending_speech_bubble: Option<(String, f32)>,
 
     blink_active: bool,
     next_blink: Instant,
@@ -285,6 +286,8 @@ pub struct LailaApp {
     facing: f32,          // -1.0 = facing left, +1.0 = facing right
     eye_look: (f32, f32), // smoothed cursor-tracking eye offset (-1..1)
     rng_state: u64,
+    tickle_streak: u8,
+    last_tickle_at: Instant,
     dragging: bool,
     drag_moved: bool,
     drag_start_cursor: (i32, i32),
@@ -438,6 +441,7 @@ impl LailaApp {
                 state_until: Some(now + Duration::from_millis(1200)),
                 bubble_text: None,
                 bubble_until: None,
+                pending_speech_bubble: None,
                 blink_active: false,
                 next_blink: now + Duration::from_secs(7),
                 blink_end: now,
@@ -454,6 +458,8 @@ impl LailaApp {
                 facing: -1.0, // walking in from the right edge toward bottom-right
                 eye_look: (0.0, 0.0),
                 rng_state: (memory::now_unix() ^ 0x9E37_79B9_7F4A_7C15).max(1),
+                tickle_streak: 0,
+                last_tickle_at: now - Duration::from_secs(60),
                 dragging: false,
                 drag_moved: false,
                 drag_start_cursor: (0, 0),
@@ -518,6 +524,7 @@ impl LailaApp {
     }
 
     fn say_silent(&mut self, text: &str, secs: f32) {
+        self.pending_speech_bubble = None;
         let safe_secs = secs.max(0.5);
         let now = Instant::now();
         self.bubble_text = Some(text.to_string());
@@ -529,13 +536,25 @@ impl LailaApp {
     }
 
     fn say(&mut self, text: &str, secs: f32) {
-        self.say_silent(text, secs);
-        self.spawn_tts_only(text);
+        if self.config.voice_enabled && !text.trim().is_empty() {
+            // Sync bubble appearance with TTS playback start so text & voice land together.
+            self.pending_speech_bubble = Some((text.to_string(), secs.max(0.5)));
+            self.state = CompanionState::Thinking;
+            self.state_started = Instant::now();
+            self.state_until = None;
+            self.bubble_text = Some("...".to_string());
+            self.bubble_until = None;
+            self.dirty = true;
+            self.spawn_tts_only(text);
+        } else {
+            self.say_silent(text, secs);
+        }
     }
 
     fn interrupt(&mut self) {
         self.requests.cancel();
         self.voice.stop();
+        self.pending_speech_bubble = None;
         if self.state == CompanionState::Thinking {
             self.state = CompanionState::Idle;
             self.bubble_text = None;
@@ -869,16 +888,27 @@ impl LailaApp {
         }
 
         // Instant playful voice/text action commands (zero AI cost!).
-        if matches!(
-            lower.as_str(),
-            "dance"
-                | "dance for me"
-                | "can you dance"
-                | "laila dance"
-                | "do a dance"
-                | "dance please"
-                | "please dance"
-        ) {
+        if lower.contains("turn around")
+            || lower.contains("turn back")
+            || lower.contains("face back")
+            || lower.contains("show your back")
+            || lower.contains("show back")
+            || lower.contains("look back")
+            || lower.contains("turn away")
+            || lower == "turn"
+            || lower.contains("can you turn")
+            || lower.contains("laila turn")
+        {
+            let now = Instant::now();
+            self.state = CompanionState::Turning;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(4200));
+            self.bubble_text = Some("Ta-da! Check out these wings!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3600));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("dance") || lower.contains("groove") {
             let now = Instant::now();
             self.state = CompanionState::Dancing;
             self.state_started = now;
@@ -889,9 +919,13 @@ impl LailaApp {
             return;
         }
         if lower == "fly"
+            || lower.contains("fly for me")
             || lower.contains("can you fly")
             || lower.contains("laila fly")
             || lower.contains("fly around")
+            || lower.contains("show me fly")
+            || lower.contains("take off")
+            || lower.contains("soar")
         {
             let now = Instant::now();
             self.state = CompanionState::Flying;
@@ -899,6 +933,176 @@ impl LailaApp {
             self.state_until = Some(now + Duration::from_millis(5000));
             self.bubble_text = Some("Wheee, flying!".to_string());
             self.bubble_until = Some(now + Duration::from_millis(3500));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("angry")
+            || lower.contains("mad face")
+            || lower.contains("be mad")
+            || lower.contains("grumpy")
+            || lower.contains("pout")
+        {
+            let now = Instant::now();
+            self.state = CompanionState::Angry;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(3500));
+            self.bubble_text = Some("Hmph! Don't test a dragon!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3200));
+            self.dirty = true;
+            return;
+        }
+        if lower == "cry"
+            || lower.contains("crying")
+            || lower.contains("be sad")
+            || lower.contains("sad face")
+            || lower.contains("cry for me")
+            || lower.contains("can you cry")
+            || lower.contains("sniffle")
+        {
+            let now = Instant::now();
+            self.state = CompanionState::Crying;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(3800));
+            self.bubble_text = Some("*sniffle* Okay, dramatic tears!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3400));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("roll over")
+            || lower.contains("do a roll")
+            || lower.contains("barrel roll")
+            || lower.contains("tumble")
+            || lower.contains("wiggle")
+            || lower == "roll"
+        {
+            let now = Instant::now();
+            self.state = CompanionState::Rolling;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(2800));
+            self.bubble_text = Some("Wheee, wiggle roll!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(2800));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("yawn") || lower.contains("sleepy") || lower.contains("tired") {
+            let now = Instant::now();
+            self.state = CompanionState::Yawning;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(3400));
+            self.bubble_text = Some("*big dragon yawn*".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3200));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("bite") || lower.contains("rawr") || lower.contains("chomp") {
+            let now = Instant::now();
+            self.state = CompanionState::Biting;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(2000));
+            self.bubble_text = Some("CHOMP! Careful, P!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(2500));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("stretch") {
+            let now = Instant::now();
+            self.state = CompanionState::Stretching;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(3800));
+            self.bubble_text = Some("Biiiig dragon stretch!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3200));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("sing") && !lower.contains("single") && !lower.contains("using") {
+            let now = Instant::now();
+            self.state = CompanionState::Singing;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(4200));
+            self.bubble_text = Some("La la la~".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3600));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("exercise")
+            || lower.contains("workout")
+            || lower.contains("jump")
+            || lower.contains("hop")
+        {
+            let now = Instant::now();
+            self.state = CompanionState::Exercising;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(3600));
+            self.bubble_text = Some("Boing! Boing! Boing!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3000));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("peek") {
+            let now = Instant::now();
+            self.state = CompanionState::Peeking;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(4000));
+            self.bubble_text = Some("Peek-a-boo!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(3400));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("wave")
+            || lower.contains("celebrate")
+            || lower.contains("be happy")
+            || lower.contains("excited")
+        {
+            let now = Instant::now();
+            self.state = CompanionState::Reacting;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(2800));
+            self.bubble_text = Some("Yay!!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(2600));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("headpat") || lower.contains("good girl") || lower.contains("pat you") {
+            let now = Instant::now();
+            self.state = CompanionState::Headpat;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(3000));
+            self.bubble_text = Some("*purrs softly*".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(2600));
+            self.dirty = true;
+            return;
+        }
+        if lower.contains("tickle") {
+            let now = Instant::now();
+            self.state = CompanionState::Tickle;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_millis(2600));
+            self.bubble_text = Some("Hehe, stop it!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(2400));
+            self.dirty = true;
+            return;
+        }
+        if lower == "run" || lower.contains("zoomies") || lower.contains("run around") || lower.contains("sprint") {
+            let now = Instant::now();
+            let dest_corner = if self.corner == Corner::BottomRight {
+                Corner::BottomLeft
+            } else {
+                Corner::BottomRight
+            };
+            let (dx, dy) = self.corner_coords(dest_corner);
+            self.start_x = self.pos_x;
+            self.start_y = self.pos_y;
+            self.target_x = dx;
+            self.target_y = dy;
+            self.facing = if dx < self.start_x { -1.0 } else { 1.0 };
+            self.corner = dest_corner;
+            let dist = ((dx - self.start_x) as f32).hypot((dy - self.start_y) as f32);
+            self.walk_duration_secs = (dist / 780.0).clamp(0.7, 1.8);
+            self.state = CompanionState::RunningBack;
+            self.state_started = now;
+            self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
+            self.bubble_text = Some("Zoomies!".to_string());
+            self.bubble_until = Some(now + Duration::from_millis(1800));
             self.dirty = true;
             return;
         }
@@ -1377,8 +1581,8 @@ impl LailaApp {
     }
 
     fn trigger_autonomous_action(&mut self, now: Instant) {
-        let roll = self.rand_u32() % 12;
-        let next_wait = 10 + (self.rand_u32() % 12) as u64; // lively 10..21 s cadence
+        let roll = self.rand_u32() % 16;
+        let next_wait = 10 + (self.rand_u32() % 11) as u64; // lively 10..20 s dragon cadence
         self.next_auto_action = now + Duration::from_secs(next_wait);
 
         match roll {
@@ -1403,7 +1607,28 @@ impl LailaApp {
                 self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
                 self.dirty = true;
             }
-            2..=3 => {
+            2 => {
+                // Playful zoomies dash to the opposite corner!
+                let dest_corner = if self.corner == Corner::BottomRight {
+                    Corner::BottomLeft
+                } else {
+                    Corner::BottomRight
+                };
+                let (dx, dy) = self.corner_coords(dest_corner);
+                self.start_x = self.pos_x;
+                self.start_y = self.pos_y;
+                self.target_x = dx;
+                self.target_y = dy;
+                self.facing = if dx < self.start_x { -1.0 } else { 1.0 };
+                self.corner = dest_corner;
+                let dist = ((dx - self.start_x) as f32).hypot((dy - self.start_y) as f32);
+                self.walk_duration_secs = (dist / 780.0).clamp(0.7, 1.8);
+                self.state = CompanionState::RunningBack;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_secs_f32(self.walk_duration_secs));
+                self.dirty = true;
+            }
+            3..=4 => {
                 // Playful autonomous taskbar peek with a genuine silent pop-up (no voice!).
                 let line = if system_idle_secs() >= 150 {
                     persona::peek_line(self.rand_u32())
@@ -1417,34 +1642,54 @@ impl LailaApp {
                 self.state_until = Some(now + Duration::from_millis(4400));
                 self.dirty = true;
             }
-            4..=5 => {
-                self.state = CompanionState::Dancing;
+            5..=6 => {
+                // Big adorable dragon yawn when sitting around!
+                self.state = CompanionState::Yawning;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(3200));
+                self.dirty = true;
+            }
+            7..=8 => {
+                // Joyful barrel roll!
+                self.state = CompanionState::Rolling;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(2400));
+                self.dirty = true;
+            }
+            9..=10 => {
+                self.state = CompanionState::Flying;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(4200));
                 self.dirty = true;
             }
-            6..=7 => {
-                self.state = CompanionState::Flying;
+            11 => {
+                self.state = CompanionState::Dancing;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(4000));
                 self.dirty = true;
             }
-            8 => {
+            12 => {
                 self.state = CompanionState::Stretching;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(3800));
                 self.dirty = true;
             }
-            9 => {
+            13 => {
                 self.state = CompanionState::Exercising;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(3600));
                 self.dirty = true;
             }
-            10 => {
+            14 => {
                 self.state = CompanionState::Singing;
                 self.state_started = now;
                 self.state_until = Some(now + Duration::from_millis(4200));
+                self.dirty = true;
+            }
+            15 => {
+                self.state = CompanionState::Turning;
+                self.state_started = now;
+                self.state_until = Some(now + Duration::from_millis(3800));
                 self.dirty = true;
             }
             _ => {
@@ -1496,9 +1741,32 @@ impl LailaApp {
                 WorkerResult::Speech(Some(wav))
                     if self.config.voice_enabled && !self.mic.is_recording() =>
                 {
-                    self.voice.play_wav_async(wav)
+                    let audio_secs = self.voice.play_wav_async(wav);
+                    if let Some((text, fallback_secs)) = self.pending_speech_bubble.take() {
+                        let hold = audio_secs
+                            .map(|d| d + 1.8)
+                            .unwrap_or(fallback_secs)
+                            .max(fallback_secs);
+                        let talk_dur = audio_secs.unwrap_or(fallback_secs.min(3.5)).max(0.8);
+                        let now = Instant::now();
+                        self.bubble_text = Some(text);
+                        self.bubble_until = Some(now + Duration::from_secs_f32(hold));
+                        self.state = CompanionState::Talking;
+                        self.state_started = now;
+                        self.state_until = Some(now + Duration::from_secs_f32(talk_dur));
+                    } else if let Some(d) = audio_secs {
+                        let now = Instant::now();
+                        let want = now + Duration::from_secs_f32(d + 1.8);
+                        if self.bubble_until.is_none_or(|u| u < want) {
+                            self.bubble_until = Some(want);
+                        }
+                    }
                 }
-                WorkerResult::Speech(_) => {}
+                WorkerResult::Speech(_) => {
+                    if let Some((text, fallback_secs)) = self.pending_speech_bubble.take() {
+                        self.say_silent(&text, fallback_secs);
+                    }
+                }
                 WorkerResult::CheckIn(Some(text))
                     if self.config.cloud_checkins
                         && self.config.auto_life
@@ -2170,13 +2438,23 @@ impl LailaApp {
                             } else {
                                 self.state_until = Some(now + Duration::from_millis(700));
                             }
-                        } else if self.state != CompanionState::Tickle {
+                        } else if self.state == CompanionState::Tickle {
+                            // Over-tickling by hovering too long also triggers a sassy Light Fury BITE!
+                            if now.duration_since(self.state_started) >= Duration::from_millis(1600) {
+                                self.state = CompanionState::Biting;
+                                self.state_started = now;
+                                self.state_until = Some(now + Duration::from_millis(1900));
+                                self.bubble_text = Some("CHOMP! I warned you, P!".to_string());
+                                self.bubble_until = Some(now + Duration::from_millis(2400));
+                                self.dirty = true;
+                            } else {
+                                self.state_until = Some(now + Duration::from_millis(650));
+                            }
+                        } else if self.state != CompanionState::Biting {
                             self.state = CompanionState::Tickle;
                             self.state_started = now;
                             self.state_until = Some(now + Duration::from_millis(850));
                             self.dirty = true;
-                        } else {
-                            self.state_until = Some(now + Duration::from_millis(650));
                         }
                     }
                 }
@@ -2253,17 +2531,39 @@ impl LailaApp {
                             self.bubble_until = Some(now + Duration::from_millis(2600));
                             self.dirty = true;
                         } else {
-                            const TICKLES: &[&str] = &[
-                                "Hey, ticklish!",
-                                "Boop!",
-                                "Whoa careful!",
-                                "Stop stop, that tickles!",
-                            ];
-                            self.state = CompanionState::Tickle;
-                            self.state_started = now;
-                            self.state_until = Some(now + Duration::from_millis(1500));
-                            self.bubble_text = Some(TICKLES[seed % TICKLES.len()].to_string());
-                            self.bubble_until = Some(now + Duration::from_millis(2500));
+                            // Too many tickles in a row -> sassy Light Fury BITE!!
+                            if now.duration_since(self.last_tickle_at) <= Duration::from_secs(5) {
+                                self.tickle_streak = self.tickle_streak.saturating_add(1);
+                            } else {
+                                self.tickle_streak = 1;
+                            }
+                            self.last_tickle_at = now;
+                            if self.tickle_streak >= 3 {
+                                const BITES: &[&str] = &[
+                                    "CHOMP! I warned you, P!",
+                                    "*nom!* Hands off my wings!",
+                                    "Hiss! Tickle tax: one finger!",
+                                    "Rawr! Too much tickling!",
+                                ];
+                                self.tickle_streak = 0;
+                                self.state = CompanionState::Biting;
+                                self.state_started = now;
+                                self.state_until = Some(now + Duration::from_millis(1900));
+                                self.bubble_text = Some(BITES[seed % BITES.len()].to_string());
+                                self.bubble_until = Some(now + Duration::from_millis(2600));
+                            } else {
+                                const TICKLES: &[&str] = &[
+                                    "Hey, ticklish!",
+                                    "Careful, dragons bite!",
+                                    "Whoa, stop stop!",
+                                    "Hehe, watch it!",
+                                ];
+                                self.state = CompanionState::Tickle;
+                                self.state_started = now;
+                                self.state_until = Some(now + Duration::from_millis(1500));
+                                self.bubble_text = Some(TICKLES[seed % TICKLES.len()].to_string());
+                                self.bubble_until = Some(now + Duration::from_millis(2400));
+                            }
                             self.dirty = true;
                         }
                     }
@@ -2442,6 +2742,8 @@ impl LailaApp {
         let char_scale = self.scale * self.config.scale_factor;
         let head_offset = if self.state == CompanionState::Peeking {
             34.0 * char_scale
+        } else if self.state == CompanionState::Flying {
+            98.0 * char_scale
         } else {
             76.0 * char_scale
         };
@@ -2514,6 +2816,8 @@ impl LailaApp {
             };
             let anchor_y = if self.state == CompanionState::Peeking {
                 char_foot_y - 30.0 * char_scale
+            } else if self.state == CompanionState::Flying {
+                char_foot_y - 94.0 * char_scale
             } else {
                 char_foot_y - 72.0 * char_scale
             };
@@ -2630,7 +2934,7 @@ impl LailaApp {
                 }
             }
 
-            if self.state == CompanionState::Walking {
+            if self.state == CompanionState::Walking || self.state == CompanionState::RunningBack {
                 let elapsed = now.duration_since(self.state_started).as_secs_f32();
                 let dur = self.walk_duration_secs.max(0.5);
                 let frac = (elapsed / dur).clamp(0.0, 1.0);
@@ -2719,7 +3023,11 @@ impl LailaApp {
             self.update_tray_tooltip(now);
 
             if let Some(until) = self.state_until {
-                if now >= until && self.state != CompanionState::Walking && !self.dragging {
+                if now >= until
+                    && self.state != CompanionState::Walking
+                    && self.state != CompanionState::RunningBack
+                    && !self.dragging
+                {
                     // Safety net: if Laila ever ended up away from her corner, walk straight home!
                     let (cx, cy) = self.corner_coords(self.corner);
                     if (self.pos_x - cx).abs() > 16 || (self.pos_y - cy).abs() > 16 {
@@ -2744,9 +3052,14 @@ impl LailaApp {
 
             if let Some(until) = self.bubble_until {
                 if now >= until {
-                    self.bubble_text = None;
-                    self.bubble_until = None;
-                    self.dirty = true;
+                    if self.voice.is_playing() {
+                        // Keep bubble visible until Laila finishes speaking (+ short grace).
+                        self.bubble_until = Some(now + Duration::from_millis(600));
+                    } else {
+                        self.bubble_text = None;
+                        self.bubble_until = None;
+                        self.dirty = true;
+                    }
                 }
             }
 
@@ -2775,22 +3088,30 @@ impl LailaApp {
                 || matches!(
                     self.state,
                     CompanionState::Walking
+                        | CompanionState::RunningBack
                         | CompanionState::Talking
                         | CompanionState::Reacting
                         | CompanionState::Thinking
                         | CompanionState::Sleeping
                         | CompanionState::Stretching
+                        | CompanionState::Yawning
                         | CompanionState::Exercising
                         | CompanionState::Singing
                         | CompanionState::Peeking
                         | CompanionState::Headpat
                         | CompanionState::Tickle
+                        | CompanionState::Biting
+                        | CompanionState::Angry
+                        | CompanionState::Crying
+                        | CompanionState::Rolling
                         | CompanionState::Dancing
                         | CompanionState::Flying
+                        | CompanionState::Turning
                 );
             if !self.hidden
                 && !self.dragging
                 && self.state != CompanionState::Walking
+                && self.state != CompanionState::RunningBack
                 && now.duration_since(self.topmost_assert_at) >= Duration::from_secs(3)
             {
                 self.ensure_visible();
@@ -2808,17 +3129,25 @@ impl LailaApp {
                     Duration::from_millis(140)
                 } else {
                     match self.state {
-                        CompanionState::Walking => Duration::from_millis(33),
+                        CompanionState::Walking | CompanionState::RunningBack => {
+                            Duration::from_millis(28)
+                        }
                         CompanionState::Talking
                         | CompanionState::Reacting
                         | CompanionState::Stretching
+                        | CompanionState::Yawning
                         | CompanionState::Exercising
                         | CompanionState::Singing
                         | CompanionState::Peeking
                         | CompanionState::Headpat
                         | CompanionState::Tickle
+                        | CompanionState::Biting
+                        | CompanionState::Angry
+                        | CompanionState::Crying
+                        | CompanionState::Rolling
                         | CompanionState::Dancing
-                        | CompanionState::Flying => Duration::from_millis(45),
+                        | CompanionState::Flying
+                        | CompanionState::Turning => Duration::from_millis(42),
                         CompanionState::Thinking | CompanionState::Sleeping => {
                             Duration::from_millis(180)
                         }

@@ -145,82 +145,80 @@ impl Img {
 fn render_laila_icon(size: u32) -> Img {
     let mut img = Img::new(size);
     let u = size as f32 / 64.0;
-    let pearl = Rgba::new(252, 254, 255, 255);
-    let cream = Rgba::new(236, 244, 255, 255);
-    let frost = Rgba::new(204, 224, 248, 255);
-    let wing_pink = Rgba::new(232, 220, 248, 242);
-    let outline = Rgba::new(88, 114, 152, 255);
-    let cheek = Rgba::new(255, 166, 190, 175);
-    let eye_dark = Rgba::new(16, 46, 86, 255);
-    let iris_mid = Rgba::new(48, 162, 244, 255);
-    let iris_glow = Rgba::new(134, 226, 255, 255);
-    let pupil = Rgba::new(10, 20, 42, 255);
-    let mouth = Rgba::new(72, 92, 126, 255);
+    let hi = Rgba::new(255, 255, 255, 255);
+    let white = Rgba::new(248, 250, 255, 255);
+    let ice = Rgba::new(206, 220, 244, 255);
+    let rim = Rgba::new(142, 162, 196, 255);
+    let wing = Rgba::new(236, 244, 255, 248);
+    let eye_mid = Rgba::new(52, 174, 246, 255);
+    let eye_glow = Rgba::new(172, 236, 255, 255);
+    let pupil = Rgba::new(14, 22, 34, 255);
+    let nose = Rgba::new(222, 178, 202, 235);
+    let claw = Rgba::new(138, 154, 182, 255);
 
-    // Subtle ground contact shadow (transparent background — no square badge box!)
-    img.oval((32., 58.), (19., 4.2), 0., Rgba::new(15, 28, 52, 68));
+    // Subtle soft ground shadow (transparent background — no square badge!)
+    img.oval((32., 58.5), (20., 4.0), 0., Rgba::new(24, 34, 58, 66));
 
-    // Cute lifted iridescent wings behind body
+    // Arched pure-white / ice-blue dragon wings resting gracefully along flanks
     for side in [-1., 1.] {
         let x = |offset: f32| 32. + side * offset;
-        img.oval((x(21.), 42.), (10.5, 6.2), -side * 0.42, outline);
-        img.oval((x(20.6), 42.2), (9.2, 5.0), -side * 0.42, wing_pink);
-        img.oval((x(18.5), 44.5), (7.6, 3.8), -side * 0.18, pearl);
+        img.oval((x(21.), 45.5), (9.0, 5.8), -side * 0.45, wing);
+        img.capsule(x(11.) * u, 44.5 * u, x(18.5) * u, 37.5 * u, 2.1 * u, ice);
+        img.capsule(x(18.5) * u, 37.5 * u, x(28.5) * u, 46.2 * u, 1.8 * u, ice);
+        img.capsule(x(11.) * u, 44.0 * u, x(18.5) * u, 37.0 * u, 1.4 * u, hi);
+        img.capsule(x(18.5) * u, 37.0 * u, x(28.5) * u, 45.7 * u, 1.15 * u, hi);
     }
 
-    // Swept-back ear crests & tiny upper nubs matching Laila's desktop avatar
+    // Iconic wide-spaced plump curved pure-white Light Fury top ear-nubs
     for side in [-1., 1.] {
         let x = |offset: f32| 32. + side * offset;
-        img.oval((x(18.), 12.5), (4.6, 10.5), side * 0.78, outline);
-        img.oval((x(17.7), 12.9), (3.4, 9.2), side * 0.78, pearl);
-        img.oval((x(11.5), 7.8), (2.7, 5.8), side * 0.36, outline);
-        img.oval((x(11.3), 8.2), (1.8, 4.7), side * 0.36, frost);
+        img.capsule(x(12.2) * u, 16.5 * u, x(12.0) * u, 9.2 * u, 4.7 * u, ice);
+        img.capsule(x(12.0) * u, 9.2 * u, x(8.4) * u, 7.6 * u, 4.0 * u, ice);
+        img.capsule(x(12.2) * u, 16.0 * u, x(12.0) * u, 8.8 * u, 3.8 * u, white);
+        img.capsule(x(12.0) * u, 8.8 * u, x(8.4) * u, 7.2 * u, 3.2 * u, white);
+        img.circle(x(10.0) * u, 7.6 * u, 1.8 * u, hi);
+
+        // Cute plump rounded cheek-flap sitting neatly beside upper head
+        img.capsule(x(18.5) * u, 22.4 * u, x(23.2) * u, 18.0 * u, 3.1 * u, ice);
+        img.capsule(x(18.5) * u, 22.0 * u, x(23.2) * u, 17.6 * u, 2.4 * u, white);
     }
 
-    // Chubby body with tiny outline so Laila pops on both light and dark taskbars
-    img.oval((32., 46.5), (17.5, 13.0), 0., outline);
-    img.oval((32., 46.3), (16.0, 11.7), 0., cream);
-    img.oval((32., 47.0), (11.5, 8.8), 0., pearl);
-
-    // Cute little paws tucked in front
+    // Seated plush snow-white torso & front legs with tiny cool silver-slate toe nubs
+    img.oval((32., 46.5), (16.5, 13.5), 0., ice);
+    img.oval((32., 46.1), (15.0, 12.2), 0., white);
+    img.oval((32., 45.2), (10.5, 9.2), 0., hi);
     for side in [-1., 1.] {
         let x = |offset: f32| 32. + side * offset;
-        img.oval((x(9.5), 55.2), (6.0, 4.2), 0., outline);
-        img.oval((x(9.5), 55.0), (4.8, 3.1), 0., pearl);
+        img.oval((x(7.4), 54.5), (5.5, 3.4), 0., ice);
+        img.oval((x(7.4), 54.2), (4.6, 2.7), 0., white);
+        for k in [-1., 0., 1.] {
+            img.circle((x(7.4) + k * 2.2) * u, 56.2 * u, 1.05 * u, claw);
+        }
     }
 
-    // Round cute pearlescent head
-    img.oval((32., 26.8), (21.8, 17.8), 0., outline);
-    img.oval((32., 26.6), (20.2, 16.3), 0., pearl);
-    img.oval((32., 22.8), (15.5, 9.5), 0., Rgba::new(255, 255, 255, 210));
+    // Smooth pure snow-white Light Fury head
+    img.oval((32., 27.2), (21.6, 16.4), 0., ice);
+    img.oval((32., 26.8), (20.4, 15.3), 0., white);
+    img.oval((30., 22.5), (13.8, 8.2), 0., Rgba::new(255, 255, 255, 235));
 
-    // Big glossy round icy sky-blue eyes
+    // Vibrant sky-cyan crystalline Light Fury eyes with deep glossy pupils
     for side in [-1., 1.] {
         let x = |offset: f32| 32. + side * offset;
-        img.circle(x(9.6) * u, 26.8 * u, 7.6 * u, eye_dark);
-        img.circle(x(9.6) * u, 27.1 * u, 6.4 * u, iris_mid);
-        img.oval((x(9.6), 29.6), (5.0, 3.3), 0., iris_glow);
-        img.circle(x(9.6) * u, 27.0 * u, 3.8 * u, pupil);
-        img.circle((x(9.6) - 2.3) * u, 24.4 * u, 2.3 * u, pearl);
+        img.circle(x(9.4) * u, 27.0 * u, 6.9 * u, ice);
+        img.circle(x(9.4) * u, 27.0 * u, 5.9 * u, eye_mid);
+        img.oval((x(9.4), 29.2), (4.5, 2.8), 0., eye_glow);
+        img.circle(x(9.4) * u, 27.0 * u, 3.8 * u, pupil);
+        img.circle((x(9.4) - 1.9) * u, 24.8 * u, 2.0 * u, hi);
         if size >= 24 {
-            img.circle((x(9.6) + 2.2) * u, 29.2 * u, 1.0 * u, pearl);
+            img.circle((x(9.4) + 1.8) * u, 29.1 * u, 0.9 * u, hi);
         }
     }
 
-    // Soft rosy cheeks
-    for side in [-1., 1.] {
-        let x = |offset: f32| 32. + side * offset;
-        img.oval((x(15.2), 34.4), (4.2, 2.3), 0., cheek);
-    }
-
-    // Cute smile & tiny nostrils
+    // Tiny lilac-pink nose & sweet gentle smile
     if size >= 24 {
-        for side in [-1., 1.] {
-            let x = |offset: f32| 32. + side * offset;
-            img.circle(x(2.0) * u, 32.4 * u, 0.85 * u, mouth);
-        }
-        img.capsule(28.0 * u, 36.2 * u, 32.0 * u, 38.6 * u, 0.9 * u, mouth);
-        img.capsule(32.0 * u, 38.6 * u, 36.0 * u, 36.2 * u, 0.9 * u, mouth);
+        img.oval((32., 32.4), (2.4, 1.3), 0., nose);
+        img.capsule(24.5 * u, 36.2 * u, 32.0 * u, 37.6 * u, 0.72 * u, rim);
+        img.capsule(32.0 * u, 37.6 * u, 39.5 * u, 36.2 * u, 0.72 * u, rim);
     }
 
     img
