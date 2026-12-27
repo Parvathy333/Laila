@@ -10,7 +10,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Platform: Windows 11 x64" />
   <img src="https://img.shields.io/badge/Language-Rust%20(MSVC)-000000?style=flat-square&logo=rust&logoColor=white" alt="Language: Rust MSVC" />
-  <img src="https://img.shields.io/badge/Binary-543.5%20KB-38BDF8?style=flat-square" alt="Binary: 543.5 KB" />
+  <img src="https://img.shields.io/badge/Binary-544.5%20KB-38BDF8?style=flat-square" alt="Binary: 544.5 KB" />
   <img src="https://img.shields.io/badge/Crates-0%20External-10B981?style=flat-square" alt="0 External Crates" />
   <img src="https://img.shields.io/badge/Idle%20RAM-~22%20MB-6366F1?style=flat-square" alt="Idle RAM ~22 MB" />
   <img src="https://img.shields.io/badge/Idle%20CPU-0.00%25-22C55E?style=flat-square" alt="Idle CPU 0.00%" />
@@ -20,16 +20,17 @@
 
 ## ✨ Why Laila?
 
-Most desktop AI companions ship an entire browser engine inside a window, eating 300–800 MB of RAM just to sit in the corner. **Laila** does the exact opposite. She lives directly on your Windows desktop as a tiny **543.5 KB native executable** written in pure Rust `std` + Win32 FFI, staying completely out of the way of your IDE, browser, and compiler.
+Most desktop AI companions ship an entire browser engine inside a window, eating 300–800 MB of RAM just to sit in the corner. **Laila** does the exact opposite. She lives directly on your Windows desktop as a tiny **544.5 KB native executable** written in pure Rust `std` + Win32 FFI, staying completely out of the way of your IDE, browser, and compiler.
 
 > **No Electron · No Chromium · No WebView2 · No local LLM · No background polling · No continuous screen monitoring**
 
 | Metric | Measured Value |
 | :--- | :--- |
-| Release executable (`target/release/laila.exe`) | **543.5 KB** |
+| Release executable (`target/release/laila.exe`) | **544.5 KB** |
 | Idle Working Set (RAM) | **~21.9 MB** (`4.5 MB` private) |
 | Idle CPU (6 s window) | **0.00%** |
 | External Cargo crates | **0** |
+| Unit tests | **14 passing, 0 failed** |
 | Tested hardware | Intel Core i3-1215U · 8 GB single-channel RAM · Windows 11 @ 120% DPI |
 
 ---
@@ -41,7 +42,8 @@ Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspir
 - **Alive & expressive** — patrols between bottom corners, peeks up with just her eyes over the taskbar when you're idle, stretches, exercises, sings, **dances**, **flies**, and naps.
 - **Playful touch reactions** — hover or click to give her a **headpat** (pink heart + blush) or **tickle** her (wiggle + sparkles) with **zero AI API calls**.
 - **Drag & drop** — pick Laila up and drop her anywhere; she snaps smoothly back to the nearest bottom corner.
-- **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
+- **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, **dynamic upward expansion** for long replies (never overlaps Laila or clips the taskbar), sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
+- **Thoughtful quiet mode** — spontaneous check-ins and peeks are **silent pop-up bubbles only** (voice plays strictly when you talk or type to her), with genuine active peek lines versus true 2.5+ min idle detection (`GetLastInputInfo`).
 - **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp multi-size `16/32/48/64` `.ico` right into `laila.exe` and the system tray.
 
 <!-- Want to showcase a live screenshot? Drop it at assets/laila-screenshot.png and uncomment below:
@@ -58,13 +60,13 @@ Laila is a procedurally rendered **pearlescent white dragon** (Light Fury-inspir
 - **One-click talking** — click the frosted mic dot beside Laila or press `Ctrl + Alt + Space`. No need to click again to stop: **adaptive RMS silence detection** stops automatically when you finish speaking (`1.8 s` silence, up to `40 s` utterance).
 - **Bluetooth & headset smart select** — prefers Bluetooth/headset microphones automatically (with a `Microphone` picker submenu).
 - **Multilingual understanding** — Google **Gemini free-tier STT** (`gemini-flash-lite-latest`, tuned for Indian English, Malayalam & Manglish) with automatic fallback to Groq `whisper-large-v3`.
-- **Expressive voice output** — Google **Gemini TTS** (`gemini-3.8-flash-lite-tts` / `Aoede`, retried once, falling back to `gemini-3.8-flash-tts` and `gemini-2.5-flash-preview-tts`), then Groq Orpheus (`autumn`), then Windows SAPI 5 — played through a chunk-aware native WinMM `waveOut` player.
+- **Expressive neural voice only** — Google **Gemini TTS** (`gemini-3.8-flash-lite-tts` / `Aoede`, with a **5-minute HTTP 429 cooldown** circuit breaker so replies never stall), automatic failover to **Groq Orpheus (`autumn`)** across both primary & backup keys (clean sentence-boundary truncation `≤ 195` chars), and **zero robotic Windows SAPI 5 fallback**—if neural TTS is temporarily rate-limited, Laila shows the bubble quietly instead. Played through a chunk-aware native WinMM `waveOut` player.
 
 ### 💬 AI Brain & Reliability
 - **Free-tier friendly chat** — Groq **`qwen/qwen3.8-27b`** with automatic **backup Groq API key failover** (`groq_backup.dpapi`) and friendly rate-limit messages.
 - **Adaptive replies** — quick casual replies when chatting, deeper 4–5 sentence answers when a question deserves it.
 - **Three personalities** — *Direct & Honest*, *Friendly*, or *Calm* (switchable anytime).
-- **Encrypted secret storage** — all API keys are encrypted locally using **Windows DPAPI** (`CryptProtectData`). Plaintext keys never touch disk.
+- **Encrypted & hardened** — all API keys are encrypted locally using **Windows DPAPI** (`CryptProtectData`), with **CRLF header injection sanitization** on every outbound HTTPS request. Plaintext keys never touch disk.
 
 ### 🧩 Memory, Productivity & Safe Dev Help
 - **Persistent local memory** — atomic UTF-8 files in `%APPDATA%\Laila\` (`memories.txt`, `tasks.txt`, `history.txt`) with **rolling `.bak` backups** in `%APPDATA%\Laila\backups\`.
