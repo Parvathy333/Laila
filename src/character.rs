@@ -745,9 +745,6 @@ pub fn draw_laila(
     let (gl_x, gl_y) = rh(-3.2 * s, -9.2 * s);
     canvas.fill_ellipse(gl_x, gl_y, 8.8 * s, 3.0 * s, Color::rgba(255, 255, 255, 225));
 
-    // Cute cozy festive Santa cap (tilts & bounces with head_rot, leaves ear-nubs peeking out!)
-    draw_santa_cap(canvas, head_cx, head_cy, head_rot, s, dir);
-
     // Subtle cool-pink cheek blush (brighter during Headpat / Tickle)
     let blush_col = if matches!(state, CompanionState::Headpat | CompanionState::Tickle) {
         Color::rgba(250, 148, 184, 175)
@@ -1063,9 +1060,6 @@ fn draw_turn_around(
     canvas.fill_ellipse(head_cx, head_cy, hrx + 0.85 * s, hry + 0.85 * s, pal.body_lo);
     canvas.fill_ellipse_3d(head_cx, head_cy, hrx, hry, pal.body, pal.body_hi, pal.body_lo);
 
-    // Matching festive Santa cap on back-view turnaround!
-    draw_santa_cap(canvas, head_cx, head_cy, 0.0, s, dir);
-
     // Subtle sassy sparkle beside head when looking away
     let spx = head_cx - dir * 20.0 * s;
     let spy = head_cy - 10.0 * s;
@@ -1073,53 +1067,47 @@ fn draw_turn_around(
     canvas.fill_circle(spx, spy, 1.4 * s + pulse, pal.eye_inner);
 }
 
-/// Sleek, miniature festive Santa cap perched jauntily on Laila's crown.
-/// Built from smooth curved tapered cloth segments + continuous soft fur cuff (zero lumpy circles!).
-fn draw_santa_cap(canvas: &mut Canvas, head_cx: f32, head_cy: f32, head_rot: f32, s: f32, dir: f32) {
-    let rh = |ox: f32, oy: f32| -> (f32, f32) {
-        rot_pt(head_cx + ox, head_cy + oy, head_cx, head_cy, head_rot)
-    };
-    let red_deep = Color::rgb(176, 26, 40);
-    let red_main = Color::rgb(218, 40, 56);
-    let red_hi = Color::rgb(248, 104, 114);
-    let cuff_sh = Color::rgb(202, 216, 238);
-    let cuff_hi = Color::rgb(252, 253, 255);
-
-    // Subtle jaunty tilt off-center so both ear-nubs stay fully visible!
-    let tilt = if dir >= 0.0 { 1.0_f32 } else { -1.0_f32 };
-
-    // Soft curved velvet cloth built from tapering smooth capsules (base -> bend -> droop tip)
-    let pts = [
-        (0.0 * s, -12.8 * s, 7.6 * s),
-        (tilt * 1.4 * s, -15.6 * s, 6.2 * s),
-        (tilt * 3.8 * s, -18.0 * s, 4.7 * s),
-        (tilt * 6.8 * s, -18.6 * s, 3.3 * s),
-        (tilt * 9.5 * s, -16.8 * s, 2.0 * s),
+/// Delicate New Year firework sparkles bursting behind/beside Laila —
+/// zero body accessories, keeps her pure snow-white Light Fury look intact!
+pub fn draw_fireworks(canvas: &mut Canvas, cx: f32, foot_y: f32, s: f32, t: f32) {
+    let bursts: [(f32, f32, f32, Color); 3] = [
+        (-42.0, -76.0, 0.0, Color::rgb(255, 218, 128)), // warm champagne gold
+        (42.0, -72.0, 0.34, Color::rgb(138, 224, 255)), // icy sky blue
+        (0.0, -90.0, 0.67, Color::rgb(255, 174, 212)),  // soft rose sparkle
     ];
-    for i in 0..pts.len() - 1 {
-        let (x0, y0, r0) = pts[i];
-        let (x1, y1, r1) = pts[i + 1];
-        let (a0x, a0y) = rh(x0, y0);
-        let (a1x, a1y) = rh(x1, y1);
-        let r_mid = (r0 + r1) * 0.5;
-        canvas.draw_capsule(a0x, a0y + 0.5 * s, a1x, a1y + 0.5 * s, r_mid + 0.5 * s, red_deep);
-        canvas.draw_capsule(a0x, a0y, a1x, a1y, r_mid, red_main);
+    for (bx_off, by_off, offset, col) in bursts {
+        let p = (t * 0.72 + offset).fract();
+        let bx = cx + bx_off * s;
+        let by = foot_y + by_off * s;
+        let radius = (4.0 + p * 18.0) * s;
+        let fade = (1.0 - p).clamp(0.0, 1.0);
+        let alpha = (fade * fade * 235.0) as u8;
+        if alpha < 12 {
+            continue;
+        }
+        let sc = Color::rgba(col.r, col.g, col.b, alpha);
+        let rays = 8;
+        for i in 0..rays {
+            let ang = i as f32 * (std::f32::consts::TAU / rays as f32) + offset * 2.0;
+            let (sn, cs) = ang.sin_cos();
+            let r_in = radius * 0.42;
+            let r_out = radius;
+            canvas.draw_capsule(
+                bx + cs * r_in,
+                by + sn * r_in,
+                bx + cs * r_out,
+                by + sn * r_out,
+                (0.75 + fade * 0.55) * s,
+                sc,
+            );
+            canvas.fill_circle(
+                bx + cs * r_out,
+                by + sn * r_out,
+                (0.95 + fade * 0.75) * s,
+                Color::rgba(255, 255, 255, alpha),
+            );
+        }
     }
-    // Delicate velvet top highlight along the curve
-    let (h0x, h0y) = rh(tilt * 0.4 * s, -16.6 * s);
-    let (h1x, h1y) = rh(tilt * 5.2 * s, -19.2 * s);
-    canvas.draw_capsule(h0x, h0y, h1x, h1y, 1.15 * s, red_hi);
-
-    // Smooth continuous white fur cuff resting cleanly on the crown
-    let (clx, cly) = rh(-8.4 * s, -12.2 * s);
-    let (crx, cry) = rh(8.4 * s, -12.2 * s);
-    canvas.draw_capsule(clx, cly + 0.65 * s, crx, cry + 0.65 * s, 2.65 * s, cuff_sh);
-    canvas.draw_capsule(clx, cly, crx, cry, 2.25 * s, cuff_hi);
-
-    // Dainty round pom-pom dangling softly at the curved tip
-    let (px, py) = rh(tilt * 10.6 * s, -15.6 * s);
-    canvas.fill_circle(px, py + 0.5 * s, 2.85 * s, cuff_sh);
-    canvas.fill_circle(px, py, 2.35 * s, cuff_hi);
 }
 
 /// Gentle drifting festive snowflakes around Laila (zero extra memory allocation!).

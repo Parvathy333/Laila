@@ -8,7 +8,9 @@ use crate::ai::{self, Message, Provider};
 use crate::audio::{self, MicRecorder, VadStatus};
 use crate::bubble::{draw_speech_bubble, measure_bubble_height, TextRenderer};
 use crate::canvas::Canvas;
-use crate::character::{draw_laila, draw_mic_button, draw_snowfall, CompanionState, MicVisual, Palette};
+use crate::character::{
+    draw_fireworks, draw_laila, draw_mic_button, draw_snowfall, CompanionState, MicVisual, Palette,
+};
 use crate::clock::{self, ClockAction, RealStopwatch};
 use crate::config::{Config, Personality};
 use crate::dev;
@@ -893,6 +895,8 @@ impl LailaApp {
         if lower.contains("let it snow")
             || lower.contains("make it snow")
             || lower.contains("new year")
+            || lower.contains("firework")
+            || lower.contains("party")
             || lower.contains("christmas")
             || lower == "snow"
             || lower.contains("snowing")
@@ -902,7 +906,7 @@ impl LailaApp {
             self.state = CompanionState::Dancing;
             self.state_started = now;
             self.state_until = Some(now + Duration::from_millis(5000));
-            self.bubble_text = Some("Happy New Year, P! Let it snow!".to_string());
+            self.bubble_text = Some("Happy New Year, P! Make a wish!".to_string());
             self.bubble_until = Some(now + Duration::from_millis(4500));
             self.dirty = true;
             return;
@@ -2817,6 +2821,10 @@ impl LailaApp {
             let ty = ((pt.y as f32 - head_screen_y) / 240.0).clamp(-1.0, 1.0);
             self.eye_look.0 += (tx - self.eye_look.0) * 0.25;
             self.eye_look.1 += (ty - self.eye_look.1) * 0.25;
+        }
+
+        if self.snow_until.is_some_and(|u| now < u) {
+            draw_fireworks(&mut self.canvas, char_cx, char_foot_y, char_scale, t);
         }
 
         draw_laila(

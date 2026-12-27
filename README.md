@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/laila-hero-v2.svg" alt="Laila — Tiny Native Rust/Win32 AI Desktop Companion" width="100%" />
+  <img src="assets/laila-hero-v3.svg" alt="Laila — Tiny Native Rust/Win32 AI Desktop Companion" width="100%" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ Laila is a procedurally rendered **pure sparkling snow-white Light Fury dragon**
 - **Alive & expressive** — patrols between bottom corners, peeks up with just her eyes over the taskbar when you're idle, **dog-sits**, stretches, exercises, sings, **dances**, **flies** (with soft breeze streaks), **turns around** (full back view with spine ridge & wagging tail), **yawns**, does **wiggle rolls**, **zoomies**, **angry**, **crying**, and naps.
 - **Playful touch reactions** — hover or click to give her a **headpat** (pink heart + blush), **tickle** her (wiggle + sparkles), or over-tickle her (3+ clicks in 5 s or hovering `≥ 1.6 s`) to trigger a sassy **bite** (`CHOMP!`) with **zero AI API calls**.
 - **On-demand voice & text animations** — just say or type *turn around*, *yawn*, *fly*, *dance*, *angry*, *cry*, *roll*, *bite/rawr*, *zoomies*, *stretch*, *sing*, *jump/hop*, *peek*, *wave*, *headpat*, or *tickle*.
-- **Festive Santa cap & snowfall** — comes wearing a cozy little red Santa cap with fluffy white trim & pom-pom (moves smoothly with her head + back view!) and drifting snowflakes on launch or anytime you say *"let it snow"*, *"new year"*, or *"christmas"* (*"stop snow"* to clear).
+- **New Year fireworks & snowfall** — clean pure snow-white look (zero body accessories!) paired with gentle drifting snowflakes and sparkling **champagne-gold, icy-blue & rose New Year fireworks** popping behind her on launch (`18 s`) or anytime you say *"new year"*, *"fireworks"*, *"party"*, *"let it snow"*, or *"christmas"* (*"stop snow"* to clear).
 - **Modern frosted Win11 UI** — layered speech bubbles with soft ambient + contact shadows, **dynamic upward expansion** for long replies, raised bubble clearance while **flying** (never overlaps Laila or clips the taskbar), sleek rounded consent dialogs, and a compact floating sky-blue mic dot beside her.
 - **Thoughtful quiet mode** — spontaneous check-ins and peeks are **silent pop-up bubbles only** (voice plays strictly when you talk or type to her), with genuine active peek lines versus true 2.5+ min idle detection (`GetLastInputInfo`).
 - **Embedded app icon** — zero-dependency `build.rs` generates and embeds a crisp transparent floating **mini-Laila pure snow-white dragon** `.ico` (`16/32/48/64`, sky-cyan eyes, lilac-pink nose, arched icy wings & silver-slate claws) right into `laila.exe` and the system tray.
@@ -154,7 +154,7 @@ cargo build --release --offline
 
 ```text
 assets/
-├── laila-hero-v2.svg  # Festive New Year Light Fury vector hero banner
+├── laila-hero-v3.svg  # Festive New Year Light Fury vector hero banner (snow + fireworks)
 src/
 ├── main.rs            # PerMonitorV2 DPI awareness & single-instance mutex
 ├── win32.rs           # Minimal Win32 FFI bindings
