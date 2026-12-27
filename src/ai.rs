@@ -110,8 +110,8 @@ pub fn proactive_line(
 ) -> Result<String, String> {
     let prompt = format!(
         "It's {} and you're peeking into the corner of P's screen (P is short for Parvathy). \
-         Say ONE super short, warm, playful thing like a real friend would—curious what they're up to or gently teasing. \
-         Never say 'How can I help'. Pure English ONLY (no slang from other languages), no emojis, 1 short sentence.",
+         Say ONE super short, warm, playful thing like a real friend would—curious what they're up to, cheering them on, or gently teasing. \
+         Do NOT assume the screen is silent or that P is AFK/away. Never say 'How can I help'. Pure English ONLY, no emojis, 1 short sentence.",
         time_label
     );
     let raw = chat(provider, api_key, model, personality, extra_context, &[], &prompt)?;
@@ -317,7 +317,7 @@ pub fn transcribe_gemini_wav(
     );
     let headers = format!(
         "Content-Type: application/json\r\nx-goog-api-key: {}\r\n",
-        gemini_key.trim()
+        http::sanitize_header_value(gemini_key)
     );
     // Try fast live `gemini-flash-lite-latest` first (verified working on Free tier),
     // then `gemini-3.8-flash` before falling back to Groq Whisper.
@@ -408,7 +408,7 @@ pub fn synthesize_speech_wav(
     api_key: &str,
     text: &str,
 ) -> Result<Vec<u8>, String> {
-    let clean: String = text
+    let clean_full: String = text
         .replace(['*', '`', '#'], "")
         .replace('\n', " ")
         .chars()
@@ -416,9 +416,9 @@ pub fn synthesize_speech_wav(
         .filter(|c| c.is_ascii() && !c.is_ascii_control())
         .collect::<String>()
         .trim()
-        .chars()
-        .take(360)
-        .collect();
+        .to_string();
+    // Cap at a clean sentence/word boundary <= 195 chars to stay inside Groq Orpheus free-tier limits.
+    let clean = truncate_for_speech(&clean_full, 195);
     if clean.is_empty() {
         return Err("Empty speech text".to_string());
     }
@@ -455,6 +455,23 @@ pub fn synthesize_speech_wav(
         }
         Err(last_err)
     })
+}
+
+fn truncate_for_speech(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let slice: String = text.chars().take(max_chars).collect();
+    // Prefer ending cleanly at the last sentence boundary.
+    if let Some(idx) = slice.rfind(['.', '!', '?']) {
+        if idx >= max_chars / 3 {
+            return slice[..=idx].trim().to_string();
+        }
+    }
+    if let Some(idx) = slice.rfind(' ') {
+        return slice[..idx].trim().to_string();
+    }
+    slice.trim().to_string()
 }
 
 fn strip_think_tags(s: &str) -> String {
@@ -552,10 +569,30 @@ pub fn synthesize_azure_tts_wav(
     }
 }
 
-/// Synthesizes warm, natural Gemini-level female speech (`Aoede`) via Google AI Studio Free tier.
-/// Tries `gemini-3.8-flash-lite-tts` (with retry), `gemini-3.8-flash-tts`, and `gemini-2.5-flash-preview-tts`
-/// so voice almost never falls back to robotic SAPI!
+/// Lock-free circuit breaker: when Gemini TTS returns HTTP 429, skip it for 5 minutes
+/// so replies fall straight back to Groq Orpheus instead of stalling 3-5 s per turn.
+static GEMINI_TTS_COOLDOWN_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const GEMINI_TTS_COOLDOWN_SECS: u64 = 300;
+
+fn gemini_tts_on_cooldown(now_unix: u64) -> bool {
+    let until = GEMINI_TTS_COOLDOWN_UNTIL.load(std::sync::atomic::Ordering::Relaxed);
+    until > now_unix
+}
+
+fn mark_gemini_tts_cooldown(now_unix: u64) {
+    GEMINI_TTS_COOLDOWN_UNTIL.store(
+        now_unix.saturating_add(GEMINI_TTS_COOLDOWN_SECS),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// Synthesizes warm, natural female speech (`Aoede`) via Google AI Studio Free tier.
+/// Tries `gemini-3.8-flash-lite-tts` (with retry), `gemini-3.8-flash-tts`, and `gemini-2.5-flash-preview-tts`.
 pub fn synthesize_gemini_tts_wav(gemini_key: &str, text: &str) -> Result<Vec<u8>, String> {
+    let now_unix = crate::memory::now_unix();
+    if gemini_tts_on_cooldown(now_unix) {
+        return Err("Gemini TTS on cooldown (HTTP 429)".to_string());
+    }
     let clean: String = text
         .replace(['*', '`', '#'], "")
         .replace('\n', " ")
@@ -572,7 +609,7 @@ pub fn synthesize_gemini_tts_wav(gemini_key: &str, text: &str) -> Result<Vec<u8>
     );
     let headers = format!(
         "Content-Type: application/json\r\nx-goog-api-key: {}\r\n",
-        gemini_key.trim()
+        http::sanitize_header_value(gemini_key)
     );
     let mut last_err = String::new();
     let models = [
@@ -591,6 +628,10 @@ pub fn synthesize_gemini_tts_wav(gemini_key: &str, text: &str) -> Result<Vec<u8>
             &headers,
             &body,
         ) {
+            Ok(resp) if resp.status == 429 => {
+                mark_gemini_tts_cooldown(now_unix);
+                return Err("Gemini TTS rate limited (HTTP 429); backing off 5m".to_string());
+            }
             Ok(resp) if resp.status < 400 => {
                 if let Some(b64) = json::find_str_field(&resp.body, "data") {
                     let raw = crate::vision::base64_decode(&b64);
@@ -697,5 +738,22 @@ mod tests {
         assert_eq!(tags.memories.len(), 1);
         assert_eq!(tags.reminders, vec![(120, "stretch".to_string())]);
         assert_eq!(tags.tasks, vec!["push code".to_string()]);
+    }
+
+    #[test]
+    fn gemini_tts_cooldown_circuit_breaker() {
+        let base = 1_000_000u64;
+        mark_gemini_tts_cooldown(base);
+        assert!(gemini_tts_on_cooldown(base + 10));
+        assert!(gemini_tts_on_cooldown(base + GEMINI_TTS_COOLDOWN_SECS - 1));
+        assert!(!gemini_tts_on_cooldown(base + GEMINI_TTS_COOLDOWN_SECS));
+        GEMINI_TTS_COOLDOWN_UNTIL.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    fn truncates_speech_at_sentence_boundary() {
+        let s = "Hey P! I am right here in the corner. Let us keep building this cleanly without hitting token limits on the free tier today.";
+        let out = truncate_for_speech(s, 55);
+        assert_eq!(out, "Hey P! I am right here in the corner.");
     }
 }

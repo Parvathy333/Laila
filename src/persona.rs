@@ -57,6 +57,20 @@ pub fn greeting_varied(p: Personality, seed: u32) -> &'static str {
     list[(seed as usize) % list.len()]
 }
 
+/// Playful lines when Laila peeks in while P is actively working on her screen.
+pub fn active_peek_line(seed: u32) -> &'static str {
+    const ACTIVE: &[&str] = &[
+        "Just peeking in to say hi, P!",
+        "Ooh, whatcha working on over there?",
+        "Focus mode looks good on you!",
+        "Quick peek — don't forget to blink!",
+        "Still cheering you on from my corner!",
+        "Psst, remember to unclench your jaw and sit comfy!",
+        "Dropping by for a tiny silent wave!",
+    ];
+    ACTIVE[(seed as usize) % ACTIVE.len()]
+}
+
 /// Playful lines when Laila peeks in after your screen sits idle for a while.
 pub fn peek_line(seed: u32) -> &'static str {
     const PEEKS: &[&str] = &[

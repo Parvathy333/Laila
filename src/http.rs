@@ -85,13 +85,20 @@ pub struct HttpResponse {
     pub body: String,
 }
 
+pub fn sanitize_header_value(val: &str) -> String {
+    val.trim().chars().filter(|&c| c != '\r' && c != '\n').collect()
+}
+
 pub fn post_json_bytes(
     host: &str,
     path: &str,
     bearer: &str,
     json_body: &str,
 ) -> Result<(u32, Vec<u8>), String> {
-    let headers = format!("Content-Type: application/json\r\nAuthorization: Bearer {}\r\n", bearer);
+    let headers = format!(
+        "Content-Type: application/json\r\nAuthorization: Bearer {}\r\n",
+        sanitize_header_value(bearer)
+    );
     post_raw_bytes(host, path, &headers, json_body.as_bytes())
 }
 
@@ -119,9 +126,21 @@ pub fn post_azure_ssml_bytes(
         "Content-Type: application/ssml+xml\r\n\
          Ocp-Apim-Subscription-Key: {}\r\n\
          X-Microsoft-OutputFormat: {}\r\n",
-        subscription_key, output_format
+        sanitize_header_value(subscription_key),
+        sanitize_header_value(output_format)
     );
     post_raw_bytes(host, path, &headers, ssml.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_header_crlf_injection() {
+        assert_eq!(sanitize_header_value("  abc\r\nInjected: 1\n "), "abcInjected: 1");
+        assert_eq!(sanitize_header_value("gsk_clean123"), "gsk_clean123");
+    }
 }
 
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024; // 16 MB safety cap

@@ -117,8 +117,6 @@ enum WorkerResult {
     },
     Spontaneous {
         text: String,
-        wav: Option<Vec<u8>>,
-        tts_err: Option<String>,
     },
 }
 
@@ -488,7 +486,7 @@ impl LailaApp {
         self.dirty = true;
     }
 
-    fn say(&mut self, text: &str, secs: f32) {
+    fn say_silent(&mut self, text: &str, secs: f32) {
         let safe_secs = secs.max(0.5);
         let now = Instant::now();
         self.bubble_text = Some(text.to_string());
@@ -496,8 +494,12 @@ impl LailaApp {
         self.state = CompanionState::Talking;
         self.state_started = now;
         self.state_until = Some(now + Duration::from_secs_f32(safe_secs.min(3.0)));
-        self.spawn_tts_only(text);
         self.dirty = true;
+    }
+
+    fn say(&mut self, text: &str, secs: f32) {
+        self.say_silent(text, secs);
+        self.spawn_tts_only(text);
     }
 
     fn spawn_tts_only(&mut self, text: &str) {
@@ -1147,10 +1149,9 @@ impl LailaApp {
         self.state_until = Some(now + Duration::from_secs_f32(secs.min(3.5)));
         if let Some(w) = wav {
             self.voice.play_wav_async(w);
-        } else if self.config.voice_enabled {
-            // Never go silently mute if Orpheus hits a transient rate limit / error.
-            self.voice.speak(text);
         }
+        // Never fall back to robotic SAPI 5 when neural TTS hits a free-tier 429 rate limit;
+        // show the clean speech bubble silently instead.
         self.dirty = true;
     }
 
@@ -1206,13 +1207,17 @@ impl LailaApp {
                 self.dirty = true;
             }
             2..=3 => {
-                // Playful autonomous taskbar peek (2x weight so you actually see it!).
-                let line = persona::peek_line(self.rand_u32());
+                // Playful autonomous taskbar peek with a genuine silent pop-up (no voice!).
+                let line = if system_idle_secs() >= 150 {
+                    persona::peek_line(self.rand_u32())
+                } else {
+                    persona::active_peek_line(self.rand_u32())
+                };
                 self.bubble_text = Some(line.to_string());
-                self.bubble_until = Some(now + Duration::from_millis(4000));
+                self.bubble_until = Some(now + Duration::from_millis(4200));
                 self.state = CompanionState::Peeking;
                 self.state_started = now;
-                self.state_until = Some(now + Duration::from_millis(4200));
+                self.state_until = Some(now + Duration::from_millis(4400));
                 self.dirty = true;
             }
             4..=5 => {
@@ -1277,32 +1282,12 @@ impl LailaApp {
         let model = self.config.groq_model.clone();
         let personality = self.config.personality;
         let mem_ctx = self.memory.build_ai_context();
-        let want_tts = self.config.voice_enabled;
-        let azure_key = secrets::load_key("azure_speech");
-        let azure_region = self.config.azure_region.clone();
 
         std::thread::spawn(move || {
             if let Ok(text) = ai::proactive_line(provider, &api_key, &model, personality, &mem_ctx, &time_label) {
                 if !text.trim().is_empty() {
-                    let (wav_out, tts_err) = if want_tts {
-                        match ai::synthesize_best_tts_wav(
-                            provider,
-                            &api_key,
-                            azure_key.as_deref(),
-                            &azure_region,
-                            &text,
-                        ) {
-                            Ok(w) => (Some(w), None),
-                            Err(e) => (None, Some(e)),
-                        }
-                    } else {
-                        (None, None)
-                    };
-                    let _ = tx.send(WorkerResult::Spontaneous {
-                        text,
-                        wav: wav_out,
-                        tts_err,
-                    });
+                    // Spontaneous pop-ups are always silent text bubbles (never play voice unprompted).
+                    let _ = tx.send(WorkerResult::Spontaneous { text });
                     unsafe {
                         PostMessageW(hwnd_val as HWND, WM_AI_RESULT, 0, 0);
                     }
@@ -1325,10 +1310,10 @@ impl LailaApp {
                         self.voice.play_wav_async(w);
                     }
                 }
-                WorkerResult::Spontaneous { text, wav, tts_err } => {
+                WorkerResult::Spontaneous { text } => {
                     self.ai_busy = false;
                     let dur = (5.0 + (text.len() as f32 / 24.0)).clamp(5.0, 12.0);
-                    self.say_with_audio(&text, dur, wav, tts_err);
+                    self.say_silent(&text, dur);
                 }
                 WorkerResult::ChatReply { user, reply, wav, tts_err } => {
                     self.ai_busy = false;
@@ -2312,10 +2297,10 @@ impl LailaApp {
                     self.peeked_this_idle = false;
                 }
                 if idle_secs >= 150 && !self.peeked_this_idle {
-                    // Playful "olinhu nokkunnu" peek once per idle stretch!
+                    // Genuine idle (no mouse/keyboard input for 2.5+ min) -> silent peek pop-up only!
                     self.peeked_this_idle = true;
                     let line = persona::peek_line(self.rand_u32());
-                    self.say(line, 5.5);
+                    self.say_silent(line, 5.5);
                     self.state = CompanionState::Peeking;
                     self.state_started = now;
                     self.state_until = Some(now + Duration::from_millis(5500));
